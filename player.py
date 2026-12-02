@@ -2,32 +2,31 @@ import bisect
 import json
 import os
 import random
-from pathlib import Path
 
-from PySide6.QtCore import QObject, QSettings, QTimer, QUrl, Property, Signal, Slot
-from PySide6.QtMultimedia import QAudioOutput, QMediaDevices, QMediaPlayer
+from PySide6.QtCore import QCoreApplication, QObject, QSettings, QTimer, QUrl, Property, Signal, Slot
+from PySide6.QtMultimedia import QMediaDevices, QMediaPlayer
 
 from albums import AlbumModel
+from audio_engine import AudioEngine
 from covers import CoverProvider
+from crossfade import Crossfade
+from dynamic_color import CoverAccent
+from equalizer import Equalizer
+from favorites import Favorites
 from levels import LevelMeter
-from metadata import AUDIO_EXTENSIONS, read_audio_info, read_lyrics, read_track
+from library import Library, collect_audio_files, path_key
+from metadata import read_audio_info, read_lyrics, read_track
+from loudness import LoudnessScanner
+from tag_cache import TagCache
 from playlist import PlaylistModel
-from settings import FLAGS
+from playlists import FAVORITES_KEY, PREFIX as PLAYLIST_PREFIX, Playlists
+from settings import FLAGS, OPTIONS
+from sleep_timer import SleepTimer
+from stats import ListeningStats
+from up_next import UpNext
 
 REPEAT_OFF, REPEAT_ALL, REPEAT_ONE = 0, 1, 2
-
-
-def _collect_audio_files(path: str) -> list[str]:
-    if os.path.isdir(path):
-        found = []
-        for root, dirs, files in os.walk(path):
-            dirs.sort()
-            found += [os.path.join(root, f) for f in sorted(files)
-                      if Path(f).suffix.lower() in AUDIO_EXTENSIONS]
-        return found
-    if os.path.isfile(path) and Path(path).suffix.lower() in AUDIO_EXTENSIONS:
-        return [path]
-    return []
+CROSSFADE_LEAD_MS = 3000  # se empieza a decodificar la siguiente este tiempo antes del fundido
 
 
 def _device_id(device) -> str:
@@ -53,12 +52,24 @@ class Player(QObject):
         self._covers = covers
         self._model = PlaylistModel(covers, self)
         self._albums = AlbumModel(self._model, covers, self)
-        self._audio = QAudioOutput(self)
+        self._favorites = Favorites(self)
+        self._playlists = Playlists(self._model, self._favorites, parent=self)
+        self._up_next = UpNext(self._model, self)
+        self._library = Library(self._model.paths, self)
+        self._cover_accent = CoverAccent(self._track, self)
+        self._stats = ListeningStats(parent=self)
+        self._tags = TagCache()  # etiquetas y volumen analizado, por archivo
+        self._loudness = LoudnessScanner(self._model, self._tags, self)
         self._media = QMediaPlayer(self)
-        self._media.setAudioOutput(self._audio)
-        self._meter = LevelMeter(self._media, self)
+        self._meter = LevelMeter(self)
+        self._equalizer = Equalizer(self)
+        self._engine = AudioEngine(self._media, self._equalizer.filter, self._meter, self)
+        self._xfade = Crossfade(self._engine, self)
+        self._sleep = SleepTimer(self._media, self)
+        self._balance = 0.0  # -1 = solo izquierdo, 1 = solo derecho
         self._index = -1
-        self._album_key = ""  # "" = se reproduce toda la lista
+        self._album_key = ""  # contexto: "" = toda la lista; si no, clave de álbum, de playlist o "favorites"
+        self._resume = None   # tras sonar canciones de la cola, la lista sigue después de esta
         self._shuffle = False
         self._repeat = REPEAT_OFF
         self._lyrics: list[tuple[int, str]] = []
@@ -70,7 +81,8 @@ class Player(QObject):
         # (Qt ignora setPosition antes de eso)
         self._pending_seek = 0
         self._pending_play = False
-        self._audio.deviceChanged.connect(self.outputDeviceChanged)
+        self._pending_flush = True  # False tras un crossfade: lo de la anterior sigue sonando
+        self._engine.deviceChanged.connect(self.outputDeviceChanged)
         self._device_pref = ""  # "" = salida predeterminada del sistema
         self._devices = QMediaDevices(self)
         self._devices.audioOutputsChanged.connect(self._on_outputs_changed)
@@ -80,9 +92,20 @@ class Player(QObject):
         self._media.durationChanged.connect(lambda *_: self.durationChanged.emit())
         self._media.mediaStatusChanged.connect(self._on_status)
         self._media.errorOccurred.connect(lambda _e, msg: print(f"[reproductor] Error: {msg}"))
-        self._audio.mutedChanged.connect(lambda *_: self.volumeChanged.emit())
+        self._engine.volumeChanged.connect(self.volumeChanged)
+
+        self.trackChanged.connect(self._cover_accent.refresh)
+        self.playingChanged.connect(lambda: self._stats.set_playing(self._get_playing()))
+        app = QCoreApplication.instance()
+        if app is not None:
+            app.aboutToQuit.connect(self._stats.close)
+            app.aboutToQuit.connect(self._loudness.shutdown)
+        self._library.found.connect(self._add_tracks)
+        self._library.missing.connect(self._remove_missing)
+        self._library.folderRemoved.connect(self._remove_folder)
 
         self._restore()
+        QTimer.singleShot(0, self._library.start)  # escaneo en segundo plano, con la ventana ya abierta
 
         # Guardar al momento cada cambio (no solo al cerrar): así no se pierde
         # nada aunque se cierre la terminal o la app termine de golpe.
@@ -90,7 +113,7 @@ class Player(QObject):
         self._save_timer.timeout.connect(self.save)
         for signal in (self.trackChanged, self.queueChanged, self.modeChanged,
                        self.volumeChanged, self.audioDeviceChanged, self.playingChanged,
-                       self._model.countChanged):
+                       self._model.countChanged, self._up_next.changed):
             signal.connect(self._save_timer.start)
 
     # ------------------------------------------------------------------ estado
@@ -127,19 +150,26 @@ class Player(QObject):
         return self._covers.url_for(self._track())
 
     def _get_volume(self):
-        return self._audio.volume()
+        return self._engine.volume()
 
     def _set_volume(self, v):
-        v = max(0.0, min(1.0, float(v)))
-        if v != self._audio.volume():
-            self._audio.setVolume(v)
-            self.volumeChanged.emit()
+        self._engine.set_volume(max(0.0, min(1.0, float(v))))
 
     def _get_muted(self):
-        return self._audio.isMuted()
+        return self._engine.muted()
 
     def _set_muted(self, m):
-        self._audio.setMuted(bool(m))
+        self._engine.set_muted(bool(m))
+
+    def _get_balance(self):
+        return self._balance
+
+    def _set_balance(self, b):
+        b = max(-1.0, min(1.0, round(float(b), 2)))
+        if b != self._balance:
+            self._balance = b
+            self.applyGain()
+            self.volumeChanged.emit()
 
     def _get_shuffle(self):
         return self._shuffle
@@ -182,10 +212,20 @@ class Player(QObject):
     coverSource = Property(str, _get_cover, notify=trackChanged)
     volume = Property(float, _get_volume, _set_volume, notify=volumeChanged)
     muted = Property(bool, _get_muted, _set_muted, notify=volumeChanged)
+    balance = Property(float, _get_balance, _set_balance, notify=volumeChanged)
+    sleepTimer = Property(QObject, lambda self: self._sleep, constant=True)
     shuffle = Property(bool, _get_shuffle, _set_shuffle, notify=modeChanged)
     repeatMode = Property(int, _get_repeat, notify=modeChanged)
     playlist = Property(QObject, _get_playlist, constant=True)
     albums = Property(QObject, _get_albums, constant=True)
+    favorites = Property(QObject, lambda self: self._favorites, constant=True)
+    playlists = Property(QObject, lambda self: self._playlists, constant=True)
+    upNext = Property(QObject, lambda self: self._up_next, constant=True)
+    library = Property(QObject, lambda self: self._library, constant=True)
+    coverAccent = Property(QObject, lambda self: self._cover_accent, constant=True)
+    stats = Property(QObject, lambda self: self._stats, constant=True)
+    loudness = Property(QObject, lambda self: self._loudness, constant=True)
+    currentPath = Property(str, lambda self: self._track().path if self._track() else "", notify=trackChanged)
     albumKey = Property(str, _get_album_key, notify=queueChanged)
     audioInfo = Property("QVariantMap", _get_audio_info, notify=trackChanged)
     lyrics = Property("QVariantList", _get_lyrics, notify=lyricsChanged)
@@ -199,8 +239,8 @@ class Player(QObject):
         device = next((d for d in outputs if _device_id(d) == self._device_pref), None)
         if device is None:
             device = QMediaDevices.defaultAudioOutput()
-        if device != self._audio.device():
-            self._audio.setDevice(device)
+        if device != self._engine.device() or not self._engine.is_open():
+            self._engine.set_device(device)
 
     def _on_outputs_changed(self):
         # Se conectó/desconectó un dispositivo o cambió el predeterminado de Windows
@@ -218,7 +258,7 @@ class Player(QObject):
 
     def _get_output_format(self):
         """Formato con el que trabaja el dispositivo de salida, p. ej. "48 kHz · Estéreo"."""
-        device = self._audio.device()
+        device = self._engine.device()
         if device.isNull():
             return ""
         fmt = device.preferredFormat()
@@ -234,6 +274,9 @@ class Player(QObject):
     def _get_meter(self):
         return self._meter
 
+    def _get_equalizer(self):
+        return self._equalizer
+
     def _get_audio_device(self):
         return self._device_pref
 
@@ -246,9 +289,10 @@ class Player(QObject):
 
     audioDevices = Property("QVariantList", _get_audio_devices, notify=audioDevicesChanged)
     audioDevice = Property(str, _get_audio_device, _set_audio_device, notify=audioDeviceChanged)
-    outputDeviceName = Property(str, lambda self: self._audio.device().description(), notify=outputDeviceChanged)
+    outputDeviceName = Property(str, lambda self: self._engine.device().description(), notify=outputDeviceChanged)
     outputFormat = Property(str, _get_output_format, notify=outputDeviceChanged)
     meter = Property(QObject, _get_meter, constant=True)
+    equalizer = Property(QObject, _get_equalizer, constant=True)
 
     # ------------------------------------------------------------------- cola
     def _set_album_key(self, key: str):
@@ -256,13 +300,18 @@ class Player(QObject):
             self._album_key = key
             self.queueChanged.emit()
 
+    def _context_indices(self, key: str) -> list[int]:
+        if key == FAVORITES_KEY or key.startswith(PLAYLIST_PREFIX):
+            return self._playlists.indices(key)
+        return self._albums.indices(key)
+
     def _queue(self) -> list[int]:
         """Índices de la lista que se están reproduciendo, en orden."""
         if self._album_key:
-            indices = self._albums.indices(self._album_key)
+            indices = self._context_indices(self._album_key)
             if indices:
                 return indices
-            self._set_album_key("")  # el álbum ya no existe
+            self._set_album_key("")  # el álbum o la playlist ya no existe (o quedó vacía)
         return list(range(len(self._model)))
 
     # ----------------------------------------------------------------- letras
@@ -276,53 +325,122 @@ class Player(QObject):
 
     def _on_position(self, pos: int):
         self.positionChanged.emit()
+        self._maybe_prepare_crossfade(pos)
         if self._lyrics_synced:
-            i = bisect.bisect_right(self._lyric_times, pos) - 1
+            heard = pos - self._engine.latency_ms()
+            i = bisect.bisect_right(self._lyric_times, heard) - 1
             if i != self._lyric_index:
                 self._lyric_index = i
                 self.lyricIndexChanged.emit()
 
+    # ------------------------------------------------- ganancia y crossfade
+    def _gains_for(self, replaygain_db) -> tuple[float, float]:
+        use = QSettings().value("replayGain", FLAGS["replayGain"], type=bool)
+        g = 10 ** (replaygain_db / 20) if use and replaygain_db is not None else 1.0
+        return g * min(1.0, 1 - self._balance), g * min(1.0, 1 + self._balance)
+
+    @Slot()
+    def applyGain(self):
+        """ReplayGain y balance de la canción actual (también al cambiar los ajustes)."""
+        self._engine.set_gains(*self._gains_for(self._audio_info.get("gain")))
+
+    def _audio_info_for(self, track) -> dict:
+        """`read_audio_info` + la ganancia analizada por Nómada si el archivo no trae ReplayGain."""
+        info = read_audio_info(track)
+        analyzed = self._tags.gain(track.path) if info["gain"] is None else None
+        if analyzed is not None:
+            info["gain"] = analyzed
+            rows = info["rows"]
+            at = next((i for i, r in enumerate(rows) if r["label"] == "Duración"), len(rows))
+            rows.insert(at, {"label": "ReplayGain", "value": f"{analyzed:+.1f} dB (analizado)".replace(".", ",")})
+        return info
+
+    def _maybe_prepare_crossfade(self, pos: int):
+        end = self._media.duration()
+        if self._xfade.index >= 0 or self._index < 0 or end <= 0 or end - pos > 12000 + CROSSFADE_LEAD_MS:
+            return
+        seconds = int(QSettings().value("crossfade", OPTIONS["crossfade"][0], type=str))
+        if not seconds or end - pos > seconds * 1000 + CROSSFADE_LEAD_MS or end < 3 * seconds * 1000:
+            return
+        i = self._next_index(auto=True)
+        if i is not None:
+            track = self._model.at(i)
+            self._xfade.prepare(i, track.path, self._gains_for(self._audio_info_for(track)["gain"]), seconds, end)
+
     # ----------------------------------------------------------------- acciones
-    def _load(self, i: int, play: bool = True):
-        self._pending_seek, self._pending_play = 0, False
+    def _load(self, i: int, play: bool = True, flush: bool = True, start_ms: int = 0):
+        """`flush=False` al pasar sola a la siguiente: el final de la anterior termina de sonar.
+        `start_ms`: tras un crossfade, la siguiente sigue desde donde acabó su intro."""
+        self._xfade.cancel()
+        self._resume = None
+        self._pending_seek, self._pending_play, self._pending_flush = 0, False, True
         self._index = i
         track = self._model.at(i)
         self._media.setSource(QUrl.fromLocalFile(track.path))
-        self._audio_info = read_audio_info(track)
+        # Después de setSource: al cambiar tras EndOfMedia, Qt emite al momento un LoadedMedia de la anterior
+        self._pending_seek, self._pending_play, self._pending_flush = start_ms, bool(start_ms and play), flush
+        if flush:
+            self._engine.flush(0)
+        self._audio_info = self._audio_info_for(track)
+        self.applyGain()
+        self._stats.set_track(track, self._get_playing())
         self.trackChanged.emit()
         self.durationChanged.emit()
         self._load_lyrics()
-        if play:
+        if play and not start_ms:  # con start_ms se reproduce al cargar, ya en su sitio
             self._media.play()
 
     def _unload(self):
+        self._xfade.cancel()
         self._media.stop()
         self._media.setSource(QUrl())
+        self._engine.flush()
+        self._stats.set_track(None, False)
         self._index = -1
         self._audio_info = {}
         self.trackChanged.emit()
         self.durationChanged.emit()
         self._load_lyrics()
 
-    def _advance(self, auto: bool):
+    def _next_index(self, auto: bool) -> int | None:
+        """La que sonará después (None = parar al acabar). Con aleatorio, cada llamada sortea."""
+        if auto and self._repeat == REPEAT_ONE and self._index >= 0:
+            return self._index
+        if self._up_next.peek() is not None:
+            return self._up_next.peek()
         queue = self._queue()
         if not queue:
+            return None
+        current = self._resume if self._resume is not None else self._index
+        if self._shuffle and len(queue) > 1:
+            return random.choice([j for j in queue if j != current])
+        pos = queue.index(current) + 1 if current in queue else 0
+        if pos >= len(queue):
+            if auto and self._repeat == REPEAT_OFF:
+                return None
+            pos = 0
+        return queue[pos]
+
+    def _advance(self, auto: bool):
+        prepared = auto and self._xfade.index >= 0  # su intro ya pudo empezar a sonar: es la que sigue
+        i = self._xfade.index if prepared else self._next_index(auto)
+        start_ms = self._xfade.start_ms if prepared else 0
+        if i is None:
+            if auto:
+                self._media.stop()
             return
-        if auto and self._repeat == REPEAT_ONE:
+        if auto and i == self._index and not start_ms and self._repeat == REPEAT_ONE:  # repetir la canción
+            self._xfade.cancel()
+            self._stats.set_track(self._track(), self._get_playing())  # cada vuelta cuenta como escucha
             self._media.setPosition(0)
             self._media.play()
             return
-        if self._shuffle and len(queue) > 1:
-            i = random.choice([j for j in queue if j != self._index])
-        else:
-            pos = queue.index(self._index) + 1 if self._index in queue else 0
-            if pos >= len(queue):
-                if auto and self._repeat == REPEAT_OFF:
-                    self._media.stop()
-                    return
-                pos = 0
-            i = queue[pos]
-        self._load(i)
+        from_queue = i == self._up_next.peek()
+        resume = (self._resume if self._resume is not None else self._index) if from_queue else None
+        if from_queue:
+            self._up_next.pop()
+        self._load(i, flush=not auto, start_ms=start_ms)
+        self._resume = resume
 
     def _on_status(self, status):
         if status == QMediaPlayer.MediaStatus.EndOfMedia:
@@ -330,9 +448,11 @@ class Player(QObject):
         elif status == QMediaPlayer.MediaStatus.LoadedMedia:
             if self._pending_seek:
                 self._media.setPosition(self._pending_seek)
+                if self._pending_flush:
+                    self._engine.flush(self._pending_seek)
             if self._pending_play:
                 self._media.play()
-            self._pending_seek, self._pending_play = 0, False
+            self._pending_seek, self._pending_play, self._pending_flush = 0, False, True
 
     @Slot()
     def togglePlay(self):
@@ -355,7 +475,7 @@ class Player(QObject):
         if not queue:
             return
         if self._media.position() > 3000:
-            self._media.setPosition(0)
+            self.seek(0)
             return
         pos = queue.index(self._index) - 1 if self._index in queue else -1
         self._load(queue[pos])  # pos = -1 vuelve a la última
@@ -367,13 +487,24 @@ class Player(QObject):
             self._set_album_key("")
             self._load(i)
 
+    @Slot(int)
+    def playFromQueue(self, pos: int):
+        """Reproduce ya una canción de la cola (la quita de ella)."""
+        rows = self._up_next.rows()
+        if 0 <= pos < len(rows):
+            resume = self._resume if self._resume is not None else self._index
+            self._up_next.removeAt(pos)
+            self._load(rows[pos])
+            self._resume = resume
+
+    # Álbumes y playlists: `key` es la clave de uno u otro
     @Slot(str)
     def playAlbum(self, key: str):
         self.playAlbumFrom(key, -1)
 
     @Slot(str, int)
     def playAlbumFrom(self, key: str, index: int):
-        indices = self._albums.indices(key)
+        indices = self._context_indices(key)
         if not indices:
             return
         self._set_album_key(key)
@@ -381,14 +512,16 @@ class Player(QObject):
 
     @Slot(str)
     def shuffleAlbum(self, key: str):
-        indices = self._albums.indices(key)
+        indices = self._context_indices(key)
         if indices:
             self._set_shuffle(True)
             self.playAlbumFrom(key, random.choice(indices))
 
     @Slot(int)
     def seek(self, ms: int):
+        self._xfade.cancel()
         self._media.setPosition(int(ms))
+        self._engine.flush(int(ms))
 
     @Slot()
     def cycleRepeat(self):
@@ -397,41 +530,74 @@ class Player(QObject):
 
     @Slot("QVariantList")
     def addUrls(self, urls):
+        """Las carpetas pasan a la biblioteca (se vigilan); los archivos sueltos se añaden tal cual."""
         paths = []
         for u in urls:
             local = QUrl(u).toLocalFile() or str(u)
-            paths += _collect_audio_files(local)
-        self.addPaths(paths)
+            if os.path.isdir(local):
+                self._library.add_folder(local)  # sus canciones llegan por `found`, sin repetir
+            else:
+                paths += collect_audio_files(local)
+        if paths:
+            self.addPaths(paths)
 
     def addPaths(self, paths: list[str]):
+        self._add_tracks([read_track(p) for p in paths])
+
+    def _add_tracks(self, tracks: list):
         was_empty = self._index < 0
         first_new = len(self._model)
-        self._model.append([read_track(p) for p in paths])
+        self._model.append(tracks)
         if was_empty and len(self._model) > first_new:
             self._set_album_key("")
             self._load(first_new)
 
+    def _remove_rows(self, rows):
+        rows = sorted({r for r in rows if 0 <= r < len(self._model)})
+        if not rows:
+            return
+        if self._index in rows:
+            self._unload()
+        elif self._index >= 0:
+            self._index -= bisect.bisect_left(rows, self._index)
+        if self._resume is not None:
+            self._resume = None if self._resume in rows else self._resume - bisect.bisect_left(rows, self._resume)
+        self._up_next.removed(rows)
+        if len(rows) == 1:
+            self._model.remove(rows[0])
+        else:
+            self._model.remove_rows(rows)
+        self.trackChanged.emit()
+
+    def _remove_missing(self, keys: list[str]):
+        gone = set(keys)
+        self._remove_rows([i for i, p in enumerate(self._model.paths()) if path_key(p) in gone])
+
+    def _remove_folder(self, folder: str):
+        """Quita las canciones de una carpeta que dejó la biblioteca (salvo las de otra que siga)."""
+        others = self._library.folders
+        self._remove_rows([i for i, p in enumerate(self._model.paths())
+                           if Library.contains(folder, p) and not any(Library.contains(f, p) for f in others)])
+
     @Slot(int)
     def removeAt(self, i: int):
-        if not 0 <= i < len(self._model):
-            return
-        if i == self._index:
-            self._unload()
-        if i < self._index:
-            self._index -= 1
-        self._model.remove(i)
-        self.trackChanged.emit()
+        self._remove_rows([i])
 
     @Slot()
     def clear(self):
+        """Vacía la biblioteca: también olvida las carpetas (si no, el escaneo la volvería a llenar)."""
+        for folder in list(self._library.folders):
+            self._library.removeFolder(folder)
         self._unload()
         self._set_album_key("")
+        self._up_next.clear()
         self._model.clear()
 
     # ----------------------------------------------------------- persistencia
     def _restore(self):
         s = QSettings()
-        self._audio.setVolume(s.value("volume", 0.8, type=float))
+        self._engine.set_volume(s.value("volume", 0.8, type=float))
+        self._balance = s.value("balance", 0.0, type=float)
         self._device_pref = s.value("audioDevice", "", type=str)
         self._apply_device()
         self._shuffle = s.value("shuffle", False, type=bool)
@@ -440,7 +606,9 @@ class Player(QObject):
             paths = json.loads(s.value("playlist", "[]", type=str))
         except ValueError:
             paths = []
-        self._model.append([read_track(p) for p in paths if os.path.isfile(p)])
+        # Sin abrir cada archivo: ~50 ms en vez de ~1 s con 1500 canciones
+        self._model.append([t for t in map(self._tags.read, paths) if t is not None])
+        self._tags.save()
         self._album_key = s.value("album", "", type=str)
         index = s.value("index", -1, type=int)
         if 0 <= index < len(self._model):
@@ -448,11 +616,16 @@ class Player(QObject):
             if s.value("resumePosition", FLAGS["resumePosition"], type=bool):
                 self._pending_seek = s.value("position", 0, type=int)
             self._pending_play = s.value("autoplay", FLAGS["autoplay"], type=bool)
+        try:
+            self._up_next.set_rows(json.loads(s.value("upNext", "[]", type=str)))
+        except (ValueError, TypeError):
+            pass
 
     @Slot()
     def save(self):
         s = QSettings()
-        s.setValue("volume", self._audio.volume())
+        s.setValue("volume", self._engine.volume())
+        s.setValue("balance", self._balance)
         s.setValue("audioDevice", self._device_pref)
         s.setValue("shuffle", self._shuffle)
         s.setValue("repeat", self._repeat)
@@ -460,3 +633,4 @@ class Player(QObject):
         s.setValue("index", self._index)
         s.setValue("position", self._media.position())
         s.setValue("album", self._album_key)
+        s.setValue("upNext", json.dumps(self._up_next.rows()))

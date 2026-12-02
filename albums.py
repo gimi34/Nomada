@@ -4,10 +4,19 @@ from dataclasses import dataclass, field
 from PySide6.QtCore import QAbstractListModel, QModelIndex, Qt, Property, Signal, Slot
 
 from covers import CoverProvider
+from metadata import Track
 from playlist import PlaylistModel
 from search import normalize
 
 _ROLES = ["key", "title", "artist", "year", "count", "duration", "cover", "search"]
+
+
+def album_key(t: Track) -> tuple[str, str]:
+    """(clave, título) del álbum de una canción; sin etiqueta de álbum se agrupa por carpeta."""
+    folder = os.path.dirname(t.path)
+    if t.album:
+        return f"{t.album.casefold()}|{(t.album_artist or folder).casefold()}", t.album
+    return f"dir|{folder.casefold()}", os.path.basename(folder) or "Sin álbum"
 
 
 @dataclass
@@ -62,14 +71,10 @@ class AlbumModel(QAbstractListModel):
         groups: dict[str, Album] = {}
         tracks = [self._playlist.at(i) for i in range(len(self._playlist))]
         for i, t in enumerate(tracks):
-            folder = os.path.dirname(t.path)
-            if t.album:
-                key = f"{t.album.casefold()}|{(t.album_artist or folder).casefold()}"
-                title = t.album
-            else:
-                key = f"dir|{folder.casefold()}"
-                title = os.path.basename(folder) or "Sin álbum"
-            album = groups.setdefault(key, Album(key=key, title=title))
+            key, title = album_key(t)
+            album = groups.get(key)
+            if album is None:
+                album = groups[key] = Album(key=key, title=title)
             album.indices.append(i)
 
         for album in groups.values():
@@ -110,6 +115,6 @@ class AlbumModel(QAbstractListModel):
         result = []
         for i in album.indices:
             t = self._playlist.at(i)
-            result.append({"index": i, "title": t.title, "artist": t.artist,
+            result.append({"index": i, "title": t.title, "artist": t.artist, "path": t.path,
                            "duration": t.duration, "trackNo": t.track_no})
         return result

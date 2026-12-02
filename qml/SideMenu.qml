@@ -10,6 +10,9 @@ Drawer {
     signal addFilesRequested()
     signal addFolderRequested()
     signal settingsRequested()
+    signal statsRequested()
+    signal favoritesRequested()
+    signal queueRequested()
     signal miniRequested()
 
     width: 280
@@ -65,21 +68,43 @@ Drawer {
 
         Section { text: "BIBLIOTECA" }
         Repeater {
+            // `view`: número de vista en Main.qml (0 Canciones, 1 Álbumes, 2 Letra, 3 Playlists)
             model: [
-                { glyph: "", text: "Canciones", key: "Ctrl+1" },
-                { glyph: "", text: "Álbumes",   key: "Ctrl+2" },
-                { glyph: "", text: "Letra",     key: "Ctrl+3" },
+                { glyph: "\uEC4F", text: "Canciones", key: "Ctrl+1", view: 0 },
+                { glyph: "\uE93C", text: "Álbumes",   key: "Ctrl+2", view: 1 },
+                { glyph: "\uE720", text: "Letra",     key: "Ctrl+3", view: 2 },
+                { glyph: "\uE90B", text: "Playlists", key: "Ctrl+P", view: 3 },
             ]
             MenuRow {
-                required property int index
                 required property var modelData
                 Layout.fillWidth: true
                 glyph: modelData.glyph
                 text: modelData.text
                 shortcut: modelData.key
-                selected: menu.currentView === index
-                onClicked: menu.pick(() => menu.viewSelected(index))
+                selected: menu.currentView === modelData.view
+                onClicked: menu.pick(() => menu.viewSelected(modelData.view))
             }
+        }
+        MenuRow {
+            Layout.fillWidth: true
+            glyph: "\uE00B"
+            text: "Favoritas"
+            onClicked: menu.pick(menu.favoritesRequested)
+        }
+        MenuRow {
+            Layout.fillWidth: true
+            glyph: ""
+            text: "Estadísticas"
+            shortcut: "Ctrl+4"
+            selected: menu.currentView === 4
+            onClicked: menu.pick(menu.statsRequested)
+        }
+        MenuRow {
+            Layout.fillWidth: true
+            glyph: ""
+            text: "Cola de reproducción"
+            shortcut: "Ctrl+Q"
+            onClicked: menu.pick(menu.queueRequested)
         }
 
         Separator {}
@@ -96,13 +121,6 @@ Drawer {
             glyph: ""
             text: "Agregar carpeta…"
             onClicked: menu.pick(menu.addFolderRequested)
-        }
-        MenuRow {
-            Layout.fillWidth: true
-            glyph: ""
-            text: "Vaciar lista"
-            enabled: player.playlist.count > 0
-            onClicked: menu.pick(player.clear)
         }
 
         Item { Layout.fillHeight: true }
@@ -121,7 +139,7 @@ Drawer {
             glyph: ""
             text: "Configuración"
             shortcut: "Ctrl+,"
-            selected: menu.currentView === 3
+            selected: menu.currentView === 5
             onClicked: menu.pick(menu.settingsRequested)
         }
     }

@@ -1,5 +1,6 @@
 PySide6>=6.8
 mutagen>=1.47
+numpy>=2
 winrt-runtime>=3; sys_platform == "win32"
 winrt-Windows.Foundation>=3; sys_platform == "win32"
 winrt-Windows.Media>=3; sys_platform == "win32"

@@ -1,3 +1,4 @@
+import multiprocessing
 import os
 import sys
 from pathlib import Path
@@ -40,6 +41,7 @@ def main():
     settings = AppSettings()  # aplica el tema antes de crear la interfaz
     covers = CoverProvider()
     player = Player(covers)
+    settings.changed.connect(player.applyGain)  # ReplayGain al momento
     app.aboutToQuit.connect(player.save)
     media_controls = MediaControls(player)  # teclas multimedia y panel de Windows
 
@@ -71,4 +73,5 @@ def main():
 
 
 if __name__ == "__main__":
+    multiprocessing.freeze_support()  # el análisis de volumen usa un proceso hijo (también en el .exe)
     main()

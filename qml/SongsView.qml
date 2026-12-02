@@ -5,6 +5,7 @@ import QtQuick.Controls
 Item {
     id: view
     signal addFolderRequested()
+    signal songChosen()  // elegida con el buscador escrito: Main lo limpia
 
     ListView {
         id: list
@@ -23,9 +24,11 @@ Item {
             artist: model.artist
             duration: model.duration
             cover: model.cover
+            path: model.path
+            playlistRow: model.row
             current: model.row === player.currentIndex
             removable: true
-            onActivated: player.playIndex(model.row)
+            onActivated: view.choose(model.row)
             onRemoveRequested: player.removeAt(model.row)
         }
     }
@@ -42,9 +45,16 @@ Item {
     EmptyState {
         anchors.centerIn: parent
         visible: player.playlist.count > 0 && list.count === 0
-        glyph: ""
+        glyph:""
         text: "No hay canciones que coincidan con «" + songSearch.filterText + "»"
         detail: "Prueba con otra palabra: se busca en el título, el artista y el álbum."
+    }
+
+    function choose(row) {
+        player.playIndex(row)
+        if (songSearch.filterText !== "")
+            // Después de este evento: limpiar el filtro destruye la fila que lo emitió
+            Qt.callLater(() => { view.songChosen(); view.showCurrent(ListView.Center) })
     }
 
     function showCurrent(mode) {

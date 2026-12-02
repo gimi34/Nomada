@@ -56,6 +56,9 @@ class PlaylistModel(QAbstractListModel):
     def paths(self) -> list[str]:
         return [t.path for t in self._tracks]
 
+    def cover_url(self, track: Track | None) -> str:
+        return self._covers.url_for(track)
+
     def append(self, tracks: list[Track]):
         if not tracks:
             return
@@ -73,6 +76,16 @@ class PlaylistModel(QAbstractListModel):
         if i < len(self._tracks):
             row_role = Qt.ItemDataRole.UserRole + _ROLES.index("row")
             self.dataChanged.emit(self.index(i), self.index(len(self._tracks) - 1), [row_role])
+        self.countChanged.emit()
+
+    def remove_rows(self, rows: list[int]):
+        """Quita varias filas de una vez (un solo aviso: los álbumes se rehacen una vez)."""
+        gone = set(rows)
+        if not gone:
+            return
+        self.beginResetModel()
+        self._tracks = [t for i, t in enumerate(self._tracks) if i not in gone]
+        self.endResetModel()
         self.countChanged.emit()
 
     def clear(self):

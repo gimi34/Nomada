@@ -1,4 +1,5 @@
 import base64
+import math
 import os
 import re
 from dataclasses import dataclass
@@ -218,6 +219,36 @@ def _format_name(audio, path: str) -> tuple[str, str]:
     return fmt, ""
 
 
+def _tag_text(value) -> str:
+    if isinstance(value, list):
+        value = value[0] if value else ""
+    if isinstance(value, bytes):  # MP4 freeform
+        value = value.decode("utf-8", "replace")
+    return str(value)
+
+
+def _tag_number(text: str) -> float | None:
+    m = re.match(r"\s*([+-]?\d+(?:\.\d+)?)", text)
+    return float(m.group(1)) if m else None
+
+
+def replaygain(audio) -> float | None:
+    """Ganancia de pista en dB (ReplayGain, o R128 en Opus), limitada por el pico para no saturar."""
+    try:
+        # ID3 "TXXX:replaygain_track_gain", MP4 "----:com.apple.iTunes:replaygain_track_gain", Vorbis "replaygain_track_gain"
+        tags = {str(k).rsplit(":", 1)[-1].lower(): _tag_text(v) for k, v in audio.tags.items()}
+    except Exception:
+        return None
+    gain = _tag_number(tags.get("replaygain_track_gain", ""))
+    if gain is None:
+        r128 = _tag_number(tags.get("r128_track_gain", ""))  # Q7.8 respecto a -23 LUFS; ReplayGain usa ~-18
+        gain = None if r128 is None else r128 / 256 + 5
+    peak = _tag_number(tags.get("replaygain_track_peak", ""))
+    if gain is not None and peak:
+        gain = min(gain, -20 * math.log10(peak))
+    return gain
+
+
 def _khz(sample_rate: int) -> str:
     return f"{sample_rate / 1000:g} kHz"
 
@@ -266,6 +297,7 @@ def read_audio_info(track: Track) -> dict:
 
     quality = " · ".join(p for p in (f"{bits} bit" if bits else "", _khz(sample_rate) if sample_rate else "") if p)
     channel_text = {1: "Mono", 2: "Estéreo"}.get(channels, f"{channels} canales" if channels else "")
+    gain = replaygain(audio) if audio is not None else None
     rows = [
         ("Título", track.title),
         ("Artista", track.artist),
@@ -278,6 +310,7 @@ def read_audio_info(track: Track) -> dict:
         ("Calidad", quality),
         ("Bitrate", f"{round(bitrate / 1000)} kbps" + (f" ({mode})" if mode else "") if bitrate else ""),
         ("Canales", channel_text),
+        ("ReplayGain", f"{gain:+.1f} dB".replace(".", ",") if gain is not None else ""),
         ("Duración", _duration(track.duration) if track.duration else ""),
         ("Tamaño", (f"{size / 1_048_576:.1f} MB" if size >= 1_048_576 else f"{size / 1024:.0f} KB") if size else ""),
         ("Ubicación", os.path.normpath(path)),
@@ -286,5 +319,6 @@ def read_audio_info(track: Track) -> dict:
         "badge": badge,
         "tag": tag,
         "folder": os.path.dirname(os.path.abspath(path)),
+        "gain": gain,
         "rows": [{"label": k, "value": v} for k, v in rows if v],
     }

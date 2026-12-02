@@ -1,0 +1,165 @@
+"""Carpetas de la biblioteca: se escanean al abrir y se vigilan para añadir solas las canciones nuevas.
+
+El escaneo (recorrer carpetas y leer etiquetas) va en `QThreadPool`: con muchas canciones nuevas
+pasaría con creces de los 50 ms que puede bloquearse la interfaz.
+"""
+import json
+import os
+from pathlib import Path
+
+from PySide6.QtCore import QFileSystemWatcher, QObject, QRunnable, QSettings, QThreadPool, QTimer, Property, Signal, Slot
+
+from metadata import AUDIO_EXTENSIONS, read_track
+
+RESCAN_DELAY_MS = 2000  # tras un cambio en disco: esperar a que termine de copiarse
+
+
+def path_key(path: str) -> str:
+    """Forma comparable de una ruta (en Windows no distingue mayúsculas ni barras)."""
+    return os.path.normcase(os.path.abspath(path))
+
+
+def collect_audio_files(path: str) -> list[str]:
+    if os.path.isdir(path):
+        found = []
+        for root, dirs, files in os.walk(path):
+            dirs.sort()
+            found += [os.path.join(root, f) for f in sorted(files)
+                      if Path(f).suffix.lower() in AUDIO_EXTENSIONS]
+        return found
+    if os.path.isfile(path) and Path(path).suffix.lower() in AUDIO_EXTENSIONS:
+        return [path]
+    return []
+
+
+def top_folders(paths) -> list[str]:
+    """Las carpetas que contienen esas rutas, sin las que ya están dentro de otra."""
+    dirs = sorted({os.path.dirname(os.path.abspath(p)) for p in paths}, key=path_key)
+    result = []
+    for d in dirs:
+        if not any(path_key(d).startswith(path_key(r).rstrip("\\/") + os.sep) for r in result):
+            result.append(d)
+    return result
+
+
+def _inside(path_k: str, folder_k: str) -> bool:
+    return path_k.startswith(folder_k.rstrip("\\/") + os.sep)
+
+
+class _ScanJob(QRunnable):
+    def __init__(self, folders: list[str], known: set[str], done):
+        super().__init__()
+        self._folders, self._known, self._done = folders, known, done
+
+    def run(self):
+        new, seen, dirs = [], set(), []
+        for folder in self._folders:
+            for root, subdirs, _files in os.walk(folder):
+                dirs.append(root)
+            for p in collect_audio_files(folder):
+                k = path_key(p)
+                seen.add(k)
+                if k not in self._known:
+                    new.append(p)
+        folder_keys = [path_key(f) for f in self._folders]
+        # Canciones de estas carpetas que ya no están en disco
+        missing = [k for k in self._known if k not in seen and any(_inside(k, f) for f in folder_keys)
+                   and not os.path.exists(k)]
+        self._done.emit([read_track(p) for p in new], missing, dirs)
+
+
+class Library(QObject):
+    """Expuesta a QML como `player.library`."""
+
+    foldersChanged = Signal()
+    scanningChanged = Signal()
+    found = Signal(list)          # Track nuevos
+    missing = Signal(list)        # claves (`path_key`) de canciones borradas del disco
+    folderRemoved = Signal(str)   # carpeta que se quitó: sus canciones salen de la lista
+    _done = Signal(object, object, object)  # desde el hilo del escaneo (en cola)
+
+    def __init__(self, known_paths, parent=None):
+        """`known_paths()`: rutas que ya están en la lista."""
+        super().__init__(parent)
+        self._known_paths = known_paths
+        raw = QSettings().value("folders", None, type=str)
+        try:
+            self._folders = json.loads(raw) if raw else None  # None = nunca se configuró
+        except ValueError:
+            self._folders = None
+        self._scanning = False
+        self._again = False
+        self._watcher = QFileSystemWatcher(self)
+        self._watcher.directoryChanged.connect(lambda _path: self._rescan_timer.start())
+        self._rescan_timer = QTimer(self, singleShot=True, interval=RESCAN_DELAY_MS)
+        self._rescan_timer.timeout.connect(self.rescan)
+        self._done.connect(self._on_done)
+
+    def start(self):
+        """Al abrir: la primera vez adopta las carpetas de la música que ya había en la lista."""
+        if self._folders is None:
+            self._folders = top_folders(self._known_paths())
+            self._save()
+        self.rescan()
+
+    def _save(self):
+        QSettings().setValue("folders", json.dumps(self._folders))
+        self.foldersChanged.emit()
+
+    # ------------------------------------------------------------- acciones
+    def add_folder(self, path: str):
+        path = os.path.abspath(path)
+        if not os.path.isdir(path):
+            return
+        k = path_key(path)
+        if any(k == path_key(f) or _inside(k, path_key(f)) for f in self._folders or []):
+            self.rescan()  # ya está dentro de una carpeta vigilada
+            return
+        # Una carpeta que contiene a otras ya vigiladas las sustituye
+        self._folders = [f for f in (self._folders or []) if not _inside(path_key(f), k)] + [path]
+        self._save()
+        self.rescan()
+
+    @Slot(str)
+    def removeFolder(self, path: str):
+        if path in (self._folders or []):
+            self._folders.remove(path)
+            self._save()
+            self.folderRemoved.emit(path)
+            self.rescan()
+
+    @Slot()
+    def rescan(self):
+        if self._folders is None:
+            return
+        if self._scanning:
+            self._again = True
+            return
+        self._scanning = True
+        self.scanningChanged.emit()
+        known = {path_key(p) for p in self._known_paths()}
+        QThreadPool.globalInstance().start(_ScanJob(list(self._folders), known, self._done))
+
+    def _on_done(self, tracks, missing, dirs):
+        watched = set(self._watcher.directories())
+        wanted = set(dirs)
+        if watched - wanted:
+            self._watcher.removePaths(list(watched - wanted))
+        if wanted - watched:
+            self._watcher.addPaths(list(wanted - watched))
+        if missing:
+            self.missing.emit(missing)
+        if tracks:
+            self.found.emit(tracks)
+        self._scanning = False
+        self.scanningChanged.emit()
+        if self._again:
+            self._again = False
+            self.rescan()
+
+    folders = Property("QVariantList", lambda self: list(self._folders or []), notify=foldersChanged)
+    scanning = Property(bool, lambda self: self._scanning, notify=scanningChanged)
+
+    @staticmethod
+    def contains(folder: str, path: str) -> bool:
+        return _inside(path_key(path), path_key(folder))

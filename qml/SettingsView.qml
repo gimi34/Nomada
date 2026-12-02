@@ -1,12 +1,14 @@
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
+import QtQuick.Dialogs
 import "themes.js" as Themes
 
 // Página completa de configuración, dividida en pestañas.
 Item {
     id: page
 
+    readonly property var win: ApplicationWindow.window
     readonly property color accent: ApplicationWindow.window ? ApplicationWindow.window.accent : "orange"
     readonly property color fg: ApplicationWindow.window ? ApplicationWindow.window.palette.windowText : "white"
 
@@ -148,6 +150,7 @@ Item {
                 model: [
                     { glyph: "", text: "Personalización" },
                     { glyph: "", text: "Sonido" },
+                    { glyph: "\uE8F1", text: "Biblioteca" },
                     { glyph: "", text: "Letras" },
                 ]
                 TabButton {
@@ -206,6 +209,16 @@ Item {
                             }
                         }
                         ThemeTile {
+                            readonly property var colors: page.win.dynamicColors(page.win.dynamicAccent)
+                            themeKey: "dynamic"
+                            name: "Dinámico"
+                            bg: colors.window
+                            surface: colors.surface
+                            secondary: colors.secondary
+                            accentColor: colors.accent
+                            textColor: colors.text
+                        }
+                        ThemeTile {
                             themeKey: "system"
                             name: "Sistema"
                             bg: "#202020"
@@ -217,7 +230,8 @@ Item {
                     }
                     Label {
                         Layout.fillWidth: true
-                        text: "«Sistema» sigue el modo claro u oscuro y el color de acento de Windows."
+                        text: "«Dinámico» toma el color de la portada que está sonando. "
+                            + "«Sistema» sigue el modo claro u oscuro y el color de acento de Windows."
                         opacity: 0.5
                         font.pixelSize: 11
                         wrapMode: Text.WordWrap
@@ -240,6 +254,132 @@ Item {
             // ---------------------------------------------------------------- sonido
             SettingsPage {
                 SoundSettings { Layout.fillWidth: true }
+            }
+
+            // ------------------------------------------------------------ biblioteca
+            SettingsPage {
+                SettingsCard {
+                    title: "Carpetas de música"
+                    subtitle: "Nómada busca canciones en estas carpetas (y sus subcarpetas) al abrirse, y añade "
+                            + "solas las que copies después. Si borras un archivo, desaparece de la lista."
+
+                    Repeater {
+                        model: player.library.folders
+                        RowLayout {
+                            id: folderRow
+                            required property string modelData
+                            Layout.fillWidth: true
+                            spacing: 10
+                            Label {
+                                text: "\uE8B7"
+                                font.family: iconFont
+                                font.pixelSize: 16
+                                color: page.accent
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                text: folderRow.modelData
+                                elide: Text.ElideMiddle
+                            }
+                            Button {
+                                text: "Quitar"
+                                flat: true
+                                focusPolicy: Qt.NoFocus
+                                onClicked: {
+                                    removeFolderDialog.folder = folderRow.modelData
+                                    removeFolderDialog.open()
+                                }
+                            }
+                        }
+                    }
+                    Label {
+                        visible: player.library.folders.length === 0
+                        text: "No hay carpetas. Las canciones que agregues sueltas no se vigilan."
+                        opacity: 0.55
+                        font.pixelSize: 12
+                    }
+                    RowLayout {
+                        spacing: 8
+                        Button {
+                            text: "Agregar carpeta…"
+                            highlighted: true
+                            onClicked: libraryFolderDialog.open()
+                        }
+                        Button {
+                            text: "Buscar canciones nuevas"
+                            enabled: !player.library.scanning && player.library.folders.length > 0
+                            onClicked: player.library.rescan()
+                        }
+                        BusyIndicator {
+                            visible: player.library.scanning
+                            running: visible
+                            implicitWidth: 28
+                            implicitHeight: 28
+                        }
+                        Label {
+                            visible: player.library.scanning
+                            text: "Buscando…"
+                            opacity: 0.6
+                        }
+                    }
+                }
+
+                SettingsCard {
+                    title: "Estadísticas de escucha"
+                    subtitle: "Guarda qué escuchas para mostrarte lo más escuchado y cuánto tiempo. "
+                            + "Todo se queda en este equipo."
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 12
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Label { text: "Guardar estadísticas" }
+                            Label {
+                                Layout.fillWidth: true
+                                text: "Desactivadas, no se guarda nada nuevo; lo ya guardado se conserva hasta que lo borres."
+                                opacity: 0.55
+                                font.pixelSize: 12
+                                wrapMode: Text.WordWrap
+                            }
+                        }
+                        Switch {
+                            checked: appSettings.listeningStats
+                            focusPolicy: Qt.NoFocus
+                            onToggled: appSettings.listeningStats = checked
+                            Accessible.name: "Guardar estadísticas"
+                        }
+                    }
+                    RowLayout {
+                        spacing: 8
+                        Button {
+                            text: "Ver estadísticas"
+                            onClicked: page.win.view = page.win.viewStats
+                        }
+                        Button {
+                            text: "Borrar estadísticas…"
+                            flat: true
+                            enabled: player.stats.count > 0
+                            onClicked: clearStatsDialog.open()
+                        }
+                        Label {
+                            text: player.stats.count === 1 ? "1 escucha guardada" : player.stats.count + " escuchas guardadas"
+                            opacity: 0.55
+                            font.pixelSize: 12
+                        }
+                    }
+                }
+
+                SettingsCard {
+                    title: "Vaciar biblioteca"
+                    subtitle: "Quita todas las canciones de Nómada y deja de vigilar las carpetas. Los archivos no se borran."
+                    Button {
+                        text: "Vaciar biblioteca…"
+                        enabled: player.playlist.count > 0 || player.library.folders.length > 0
+                        onClicked: clearLibraryDialog.open()
+                    }
+                }
             }
 
             // ---------------------------------------------------------------- letras
@@ -333,4 +473,47 @@ Item {
     }
 
     SystemPalette { id: sysPalette }
+
+    // --------------------------------------------------------------- diálogos
+    FolderDialog {
+        id: libraryFolderDialog
+        title: "Agregar carpeta a la biblioteca"
+        onAccepted: player.addUrls([selectedFolder])
+    }
+    Dialog {
+        id: removeFolderDialog
+        property string folder
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        title: "¿Quitar esta carpeta?"
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        Label {
+            width: 380
+            text: "Sus canciones saldrán de la lista y dejará de vigilarse:\n" + removeFolderDialog.folder
+                + "\n\nLos archivos no se borran."
+            wrapMode: Text.WrapAnywhere
+        }
+        onAccepted: player.library.removeFolder(folder)
+    }
+    Dialog {
+        id: clearStatsDialog
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        title: "¿Borrar las estadísticas?"
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        Label { text: "Se borra todo el registro de lo que has escuchado. No se puede deshacer." }
+        onAccepted: player.stats.clear()
+    }
+    Dialog {
+        id: clearLibraryDialog
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        title: "¿Vaciar la biblioteca?"
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        Label { text: "Se quitan todas las canciones y carpetas de Nómada. Los archivos no se borran." }
+        onAccepted: player.clear()
+    }
 }

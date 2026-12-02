@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Pestaña Sonido: dispositivo de salida, intensidad de los canales y calidad.
+// Pestaña Sonido: dispositivo de salida, ecualizador, intensidad de los canales y calidad.
 ColumnLayout {
     id: sound
     spacing: 16
@@ -10,7 +10,7 @@ ColumnLayout {
     readonly property var info: player.audioInfo
     readonly property bool hasTrack: player.currentIndex >= 0
     // Solo los datos de calidad (el resto ya está en «Información de la canción»)
-    readonly property var qualityLabels: ["Formato", "Tipo", "Calidad", "Bitrate", "Canales"]
+    readonly property var qualityLabels: ["Formato", "Tipo", "Calidad", "Bitrate", "Canales", "ReplayGain"]
     readonly property var qualityRows: (info.rows ?? []).filter(r => qualityLabels.indexOf(r.label) >= 0)
 
     component InfoRow: RowLayout {
@@ -66,6 +66,132 @@ ColumnLayout {
             opacity: 0.5
             font.pixelSize: 11
             wrapMode: Text.WordWrap
+        }
+    }
+
+    // ------------------------------------------------------------- ecualizador
+    EqualizerCard {}
+
+    // ------------------------------------------------------------ reproducción
+    SettingsCard {
+        title: "Reproducción"
+
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 12
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 2
+                Label { text: "Fundido entre canciones (crossfade)" }
+                Label {
+                    Layout.fillWidth: true
+                    text: "El final de una canción se mezcla con el principio de la siguiente."
+                    opacity: 0.55
+                    font.pixelSize: 12
+                    wrapMode: Text.WordWrap
+                }
+            }
+            ComboBox {
+                id: fadeBox
+                readonly property var values: ["0", "2", "4", "6", "8", "10", "12"]
+                model: values.map(v => v === "0" ? "Desactivado" : v + " s")
+                currentIndex: values.indexOf(appSettings.crossfade)
+                focusPolicy: Qt.NoFocus
+                onActivated: appSettings.crossfade = values[currentIndex]
+                Accessible.name: "Fundido entre canciones"
+            }
+        }
+        SwitchRow {
+            name: "Igualar volumen (ReplayGain)"
+            hint: "Usa las etiquetas ReplayGain de cada canción para que todas suenen igual de fuerte. "
+                + "Las que no tienen etiquetas usan el análisis de Nómada (abajo); sin análisis, no cambian."
+            settingKey: "replayGain"
+        }
+        RowLayout {
+            id: scan
+            readonly property var scanner: player.loudness
+            readonly property int pending: scanner.total - scanner.analyzed
+            Layout.fillWidth: true
+            spacing: 12
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 4
+                Label { text: "Analizar el volumen de la biblioteca" }
+                Label {
+                    Layout.fillWidth: true
+                    text: scan.scanner.running ? "Analizando… " + scan.scanner.analyzed + " de " + scan.scanner.total
+                                                 + " canciones. Puedes seguir escuchando; si cierras, sigue donde se quedó."
+                        : scan.pending > 0 ? scan.scanner.analyzed + " de " + scan.scanner.total + " canciones analizadas. "
+                                             + "Tarda alrededor de un segundo por canción, en segundo plano."
+                        : "Todas las canciones están analizadas."
+                    opacity: 0.55
+                    font.pixelSize: 12
+                    wrapMode: Text.WordWrap
+                }
+                ProgressBar {
+                    Layout.fillWidth: true
+                    visible: scan.scanner.running
+                    value: scan.scanner.total > 0 ? scan.scanner.analyzed / scan.scanner.total : 0
+                }
+            }
+            Button {
+                text: scan.scanner.running ? "Detener" : "Analizar"
+                enabled: scan.scanner.running || scan.pending > 0
+                focusPolicy: Qt.NoFocus
+                onClicked: scan.scanner.running ? scan.scanner.stop() : scan.scanner.start()
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 12
+            Label { text: "Balance" }
+            Label { text: "I"; opacity: 0.6 }
+            Slider {
+                Layout.fillWidth: true
+                from: -1
+                to: 1
+                value: player.balance
+                focusPolicy: Qt.NoFocus
+                onMoved: player.balance = value
+                TapHandler { onDoubleTapped: player.balance = 0 }
+                Accessible.name: "Balance izquierda derecha"
+            }
+            Label { text: "D"; opacity: 0.6 }
+            Label {
+                Layout.preferredWidth: 70
+                text: Math.abs(player.balance) < 0.01 ? "Centro"
+                    : Math.round(Math.abs(player.balance) * 100) + " % " + (player.balance < 0 ? "I" : "D")
+                opacity: 0.7
+            }
+        }
+    }
+
+    // ------------------------------------------------------------ temporizador
+    SettingsCard {
+        title: "Temporizador de apagado"
+        readonly property int secondsLeft: player.sleepTimer.remaining
+        subtitle: secondsLeft > 0 ? "La música se pausará en " + Math.floor(secondsLeft / 60) + ":" + String(secondsLeft % 60).padStart(2, "0")
+                           : "Pausa la música al cabo de un rato."
+
+        Flow {
+            Layout.fillWidth: true
+            spacing: 8
+            Repeater {
+                model: [15, 30, 45, 60, 90]
+                Button {
+                    required property int modelData
+                    text: modelData + " min"
+                    focusPolicy: Qt.NoFocus
+                    onClicked: player.sleepTimer.start(modelData)
+                }
+            }
+            Button {
+                text: "Cancelar"
+                flat: true
+                visible: player.sleepTimer.remaining > 0
+                focusPolicy: Qt.NoFocus
+                onClicked: player.sleepTimer.start(0)
+            }
         }
     }
 
