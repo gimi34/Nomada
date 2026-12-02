@@ -3,7 +3,8 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import "util.js" as Util
 
-// Fila de canción reutilizada en la lista completa y en el detalle de álbum.
+// Fila de canción reutilizada en la lista completa, el detalle de álbum y el de playlist.
+// Su menú (clic derecho o «⋯») es el TrackMenu único de la ventana.
 Item {
     id: row
     property int number
@@ -11,14 +12,21 @@ Item {
     property string artist
     property int duration
     property string cover
+    property string path            // para el menú (favoritas, playlists)
+    property int playlistRow: -1    // índice en la lista completa (para la cola); -1 = sin acciones
     property bool showCover: true
     property bool current: false
     property bool removable: false
+    property string removeText: "Quitar de la lista"
+    property bool movable: false     // «Subir» / «Bajar» en el menú (playlists)
     signal activated()
     signal removeRequested()
+    signal moveRequested(int delta)
 
     readonly property var win: ApplicationWindow.window
     readonly property color accent: win ? win.accent : "gray"
+    readonly property var menu: win ? win.trackMenu : null
+    readonly property bool active: hover.hovered || (menu !== null && menu.visible && menu.target === row)
 
     height: 60
 
@@ -30,13 +38,16 @@ Item {
         anchors.rightMargin: 10
         radius: 6
         color: row.current ? Qt.rgba(row.accent.r, row.accent.g, row.accent.b, 0.16)
-             : hover.hovered && row.win ? row.win.hoverColor : "transparent"
+             : row.active && row.win ? row.win.hoverColor : "transparent"
     }
 
     MouseArea {
         anchors.fill: parent
-        onDoubleClicked: row.activated()
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        onDoubleClicked: (mouse) => { if (mouse.button === Qt.LeftButton) row.activated() }
+        onClicked: (mouse) => { if (mouse.button === Qt.RightButton && row.menu) row.menu.openFor(row) }
     }
+
 
     RowLayout {
         anchors.fill: parent
@@ -57,7 +68,7 @@ Item {
             Label {
                 anchors.centerIn: parent
                 visible: row.current
-                text: player.playing ? "" : ""
+                text: player.playing ? "" : ""  // sonando / en pausa
                 font.family: iconFont
                 color: row.accent
             }
@@ -98,13 +109,12 @@ Item {
         }
 
         IconButton {
-            visible: row.removable
-            glyph: ""
-            size: 11
-            tip: "Quitar"
-            opacity: hover.hovered ? 1 : 0
-            enabled: hover.hovered
-            onClicked: row.removeRequested()
+            glyph: ""  // «Más»
+            size: 13
+            tip: "Más opciones"
+            opacity: row.active ? 1 : 0
+            enabled: row.active
+            onClicked: if (row.menu) row.menu.openFor(row)
         }
     }
 }

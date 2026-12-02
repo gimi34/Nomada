@@ -2,22 +2,14 @@ import math
 import time
 from collections import deque
 
-from PySide6.QtCore import QObject, QTimer, Property, Signal
-from PySide6.QtMultimedia import QAudioBufferOutput, QAudioFormat, QMediaPlayer
+import numpy as np
+from PySide6.QtCore import QObject, QTimer, Property, Signal, Slot
 
 FLOOR_DB = -60.0      # lo más bajo que muestra el medidor
 FALL_DB_PER_S = 30.0  # caída de la barra
 HOLD_S = 1.2          # tiempo que se queda la marca de pico
 PEAK_FALL_DB_PER_S = 15.0
 SLICE_FRAMES = 1024   # Qt entrega ~100 ms por bloque; se reparte en trozos de ~20 ms
-
-# formato de muestra -> (código de array, valor de escala completa, desplazamiento)
-_FORMATS = {
-    QAudioFormat.SampleFormat.UInt8: ("B", 128.0, 128),
-    QAudioFormat.SampleFormat.Int16: ("h", 32768.0, 0),
-    QAudioFormat.SampleFormat.Int32: ("i", 2147483648.0, 0),
-    QAudioFormat.SampleFormat.Float: ("f", 1.0, 0),
-}
 
 
 def _to_db(amplitude: float) -> float:
@@ -28,17 +20,16 @@ class LevelMeter(QObject):
     """Nivel de pico (dBFS) de los canales izquierdo y derecho de lo que suena.
 
     Solo analiza el audio mientras `active` es verdadero (la página de Sonido
-    está a la vista), para no gastar CPU el resto del tiempo.
+    está a la vista), para no gastar CPU el resto del tiempo. El audio llega ya
+    ecualizado desde el hilo de audio (`AudioEngine`) por `feed()`.
     """
 
     changed = Signal()
     activeChanged = Signal()
+    _levels = Signal(object)  # del hilo de audio a este (en cola)
 
-    def __init__(self, media: QMediaPlayer, parent=None):
+    def __init__(self, parent=None):
         super().__init__(parent)
-        self._media = media
-        self._output = QAudioBufferOutput(self)
-        self._output.audioBufferReceived.connect(self._on_buffer)
         self._active = False
         self._pending: deque[tuple[float, float, float]] = deque()  # (cuándo suena, izq, der)
         self._level = [FLOOR_DB, FLOOR_DB]
@@ -47,30 +38,30 @@ class LevelMeter(QObject):
         self._last_tick = time.monotonic()
         self._timer = QTimer(self, interval=33)
         self._timer.timeout.connect(self._tick)
+        self._levels.connect(self._on_levels)
 
     # ---------------------------------------------------------------- análisis
-    def _on_buffer(self, buffer):
-        fmt = buffer.format()
-        spec = _FORMATS.get(fmt.sampleFormat())
-        channels = fmt.channelCount()
-        rate = fmt.sampleRate()
-        if spec is None or channels < 1 or rate <= 0:
+    def wants_audio(self) -> bool:
+        return self._active
+
+    def feed(self, samples: np.ndarray, rate: int, sounds_at: float):
+        """Analiza un bloque (frames × 2, float) que se oirá en `sounds_at` (time.monotonic).
+
+        Se llama desde el hilo de audio; el resultado viaja en cola al hilo de la interfaz.
+        """
+        levels = []
+        for start in range(0, len(samples), SLICE_FRAMES):
+            peaks = np.abs(samples[start:start + SLICE_FRAMES]).max(axis=0)
+            levels.append((sounds_at + start / rate, _to_db(float(peaks[0])), _to_db(float(peaks[-1]))))
+        self._levels.emit(levels)
+
+    @Slot(object)
+    def _on_levels(self, levels):
+        if not self._active:
             return
-        code, full_scale, offset = spec
-        samples = buffer.constData().cast(code)
-        frames = len(samples) // channels
-        now = time.monotonic()
-        right_channel = 1 if channels > 1 else 0
-        for start in range(0, frames, SLICE_FRAMES):
-            chunk = samples[start * channels:min(frames, start + SLICE_FRAMES) * channels]
-            levels = []
-            for ch in (0, right_channel):
-                values = chunk[ch::channels]
-                peak = max(max(values) - offset, offset - min(values)) / full_scale
-                levels.append(_to_db(peak))
-            self._pending.append((now + start / rate, levels[0], levels[1]))
+        self._pending.extend(levels)
         if not self._timer.isActive():
-            self._last_tick = now
+            self._last_tick = time.monotonic()
             self._timer.start()
 
     def _tick(self):
@@ -109,7 +100,6 @@ class LevelMeter(QObject):
         if active == self._active:
             return
         self._active = active
-        self._media.setAudioBufferOutput(self._output if active else None)
         if not active:
             self._reset()
         self.activeChanged.emit()

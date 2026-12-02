@@ -3,16 +3,20 @@ from PySide6.QtGui import QGuiApplication
 
 # nombre -> (valor por defecto, valores permitidos)
 OPTIONS = {
-    "theme": ("orange", ("orange", "midnight", "forest", "sunset", "arctic", "burgundy", "monochrome", "system")),
+    "theme": ("orange", ("orange", "midnight", "forest", "sunset", "arctic", "burgundy", "monochrome",
+                         "dynamic", "system")),
     "lyricsSize": ("large", ("small", "medium", "large", "xlarge")),
     "lyricsAlign": ("center", ("left", "center", "right")),
     "lyricsAnchor": ("center", ("top", "center", "bottom")),
+    "crossfade": ("0", ("0", "2", "4", "6", "8", "10", "12")),  # segundos; "0" = sin fundido
 }
 
 # Interruptores: nombre -> valor por defecto
 FLAGS = {
     "resumePosition": False,  # al abrir, seguir en el segundo donde se quedó
     "autoplay": False,        # al abrir, reproducir sin pulsar nada
+    "replayGain": False,      # igualar el volumen con las etiquetas ReplayGain
+    "listeningStats": True,   # guardar estadísticas de escucha (solo en este equipo)
 }
 
 
@@ -61,7 +65,7 @@ class AppSettings(QObject):
             self.changed.emit()
 
     def _apply_theme(self):
-        # Todos los temas propios son oscuros; "system" sigue el modo de Windows.
+        # Todos los temas propios (también "dynamic") son oscuros; "system" sigue el modo de Windows.
         dark = self._values["theme"] != "system"
         QGuiApplication.styleHints().setColorScheme(Qt.ColorScheme.Dark if dark else Qt.ColorScheme.Unknown)
 
@@ -71,3 +75,6 @@ class AppSettings(QObject):
     lyricsAnchor = _option("lyricsAnchor", changed)
     resumePosition = _flag("resumePosition", changed)
     autoplay = _flag("autoplay", changed)
+    crossfade = _option("crossfade", changed)
+    replayGain = _flag("replayGain", changed)
+    listeningStats = _flag("listeningStats", changed)

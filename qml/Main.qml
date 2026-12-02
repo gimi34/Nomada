@@ -14,16 +14,24 @@ ApplicationWindow {
     visible: true
     title: player.currentIndex >= 0 ? player.title + " — " + player.artist : "Nómada"
 
-    // Vista actual: 0 = Canciones, 1 = Álbumes, 2 = Letra, 3 = Configuración
+    // Vista actual: 0 = Canciones, 1 = Álbumes, 2 = Letra (pestañas);
+    // 3 = Playlists, 4 = Estadísticas, 5 = Configuración (páginas del menú lateral, con flecha para volver)
+    readonly property int viewLyrics: 2
+    readonly property int viewPlaylists: 3
+    readonly property int viewStats: 4
+    readonly property int viewSettings: 5
     property int view: 0
     property int previousView: 0
-    readonly property var viewNames: ["Canciones", "Álbumes", "Letra", "Configuración"]
-    onViewChanged: if (view < 2) previousView = view
+    readonly property var viewNames: ["Canciones", "Álbumes", "Letra", "Playlists", "Estadísticas", "Configuración"]
+    readonly property var tabShortcuts: ["Ctrl+1", "Ctrl+2", "Ctrl+3"]
+    onViewChanged: if (view < viewLyrics) previousView = view
 
     // Al abrir: volver a donde se quedó la reproducción.
     // Si sonaba un álbum, se abre ese álbum; si no, la lista de canciones.
     Component.onCompleted: {
-        if (player.albumKey !== "") {
+        if (player.albumKey === "favorites" || player.albumKey.startsWith("playlist:")) {
+            showPlaylist(player.albumKey)
+        } else if (player.albumKey !== "") {
             view = 1
             albumsView.openKey = player.albumKey
         }
@@ -45,8 +53,29 @@ ApplicationWindow {
     }
 
     // Alterna entre la letra y la vista anterior
+    // Abre una playlist (o Favoritas, clave "favorites")
+    function showPlaylist(key) {
+        playlistsView.openKey = key
+        playlistsView.fromGrid = false
+        view = viewPlaylists
+    }
+    // Flecha atrás / Esc: una playlist abierta desde la cuadrícula vuelve a la cuadrícula
+    function goBack() {
+        if (view === viewPlaylists && playlistsView.openKey !== "" && playlistsView.fromGrid)
+            playlistsView.openKey = ""
+        else
+            view = previousView
+    }
+    // Crear (key vacío) o editar una playlist; `path`: canción que se añade al crearla
+    function openPlaylistDialog(key, path) {
+        playlistDialog.key = key
+        playlistDialog.pendingPath = path || ""
+        playlistDialog.open()
+    }
+    readonly property alias trackMenu: trackMenu
+
     function toggleLyrics() {
-        view = view === 2 ? previousView : 2
+        view = view === viewLyrics ? previousView : viewLyrics
     }
 
     // Colores compartidos (los demás archivos los leen vía ApplicationWindow.window)
@@ -54,8 +83,20 @@ ApplicationWindow {
     readonly property color hoverColor: Qt.rgba(palette.windowText.r, palette.windowText.g, palette.windowText.b, 0.06)
 
     // Tema actual (null = "Sistema": colores de Windows sin cambios)
-    readonly property var theme: Themes.byKey(appSettings.theme)
+    readonly property bool dynamicTheme: appSettings.theme === "dynamic"
+    readonly property var theme: dynamicTheme ? dynamicColors(dynamicAccent) : Themes.byKey(appSettings.theme)
     readonly property bool customTheme: theme !== null
+
+    // Tema «Dinámico»: el acento sale de la portada y los fondos toman un toque de su tono
+    Binding { target: player.coverAccent; property: "active"; value: win.dynamicTheme }
+    property color dynamicAccent: player.coverAccent.color !== "" ? player.coverAccent.color : "#ff7a1a"
+    Behavior on dynamicAccent { ColorAnimation { duration: 700 } }
+    function dynamicColors(a) {
+        const h = Math.max(0, a.hslHue)  // -1 en grises
+        const s = a.hslSaturation
+        return { window: Qt.hsla(h, s * 0.35, 0.06, 1), surface: Qt.hsla(h, s * 0.3, 0.11, 1),
+                 secondary: Qt.hsla(h, s * 0.3, 0.2, 1), accent: a, text: Qt.hsla(h, 0.15, 0.94, 1) }
+    }
 
     // ------------------------------------------------------------- temas propios
     // Con `when` en falso, cada Binding devuelve el color original del sistema.
@@ -84,9 +125,12 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+1"; onActivated: win.view = 0 }
     Shortcut { sequence: "Ctrl+2"; onActivated: win.view = 1 }
     Shortcut { sequence: "Ctrl+3"; onActivated: win.toggleLyrics() }
+    Shortcut { sequence: "Ctrl+4"; onActivated: win.view = win.view === win.viewStats ? win.previousView : win.viewStats }
+    Shortcut { sequence: "Ctrl+P"; onActivated: win.showPlaylist("") }
+    Shortcut { sequence: "Ctrl+Q"; onActivated: queuePanel.visible ? queuePanel.close() : queuePanel.open() }
     Shortcut { sequence: "Ctrl+I"; onActivated: if (player.currentIndex >= 0) infoDialog.open() }
-    Shortcut { sequence: "Ctrl+,"; onActivated: win.view = win.view === 3 ? win.previousView : 3 }
-    Shortcut { sequence: "Escape"; enabled: win.view === 3; onActivated: win.view = win.previousView }
+    Shortcut { sequence: "Ctrl+,"; onActivated: win.view = win.view === win.viewSettings ? win.previousView : win.viewSettings }
+    Shortcut { sequence: "Escape"; enabled: win.view > win.viewLyrics; onActivated: win.goBack() }
     // Alterna. También actúa con el foco en el mini (es ventana hija de esta), así que no le pongas
     // otro Ctrl+M allí: dos atajos iguales se vuelven ambiguos y ninguno se dispara.
     Shortcut { sequence: "Ctrl+M"; onActivated: miniPlayer.visible ? win.exitMini() : win.enterMini() }
@@ -115,16 +159,26 @@ ApplicationWindow {
         onAccepted: player.addUrls([selectedFolder])
     }
     InfoDialog { id: infoDialog }
+    QueuePanel { id: queuePanel; height: win.height }
+    TrackMenu { id: trackMenu; objectName: "trackMenu"; appWindow: win }
+    PlaylistDialog {
+        id: playlistDialog
+        // Creada desde la pestaña Playlists: abrirla; desde una canción: quedarse donde se está
+        onCreated: (key) => { if (win.view === win.viewPlaylists) win.showPlaylist(key) }
+    }
     MiniPlayer { id: miniPlayer; mainWindow: win }
 
     SideMenu {
         id: sideMenu
         height: win.height
         currentView: win.view
-        onViewSelected: (v) => win.view = v
+        onViewSelected: (v) => { if (v === win.viewPlaylists) win.showPlaylist(""); else win.view = v }
         onAddFilesRequested: fileDialog.open()
         onAddFolderRequested: folderDialog.open()
-        onSettingsRequested: win.view = 3
+        onSettingsRequested: win.view = win.viewSettings
+        onStatsRequested: win.view = win.viewStats
+        onFavoritesRequested: win.showPlaylist("favorites")
+        onQueueRequested: queuePanel.open()
         onMiniRequested: win.enterMini()
     }
 
@@ -137,7 +191,8 @@ ApplicationWindow {
             Layout.fillHeight: true
             Layout.preferredWidth: Math.max(320, win.width * 0.38)
             onInfoRequested: infoDialog.open()
-            lyricsShown: win.view === 2
+            onQueueRequested: queuePanel.open()
+            lyricsShown: win.view === win.viewLyrics
             onLyricsToggled: win.toggleLyrics()
 
             IconButton {
@@ -164,7 +219,7 @@ ApplicationWindow {
             // Portada difuminada de fondo en Canciones y en Letra
             LyricsBackdrop {
                 anchors.fill: parent
-                opacity: win.view === 0 || win.view === 2 ? 1 : 0
+                opacity: win.view === 0 || win.view === win.viewLyrics ? 1 : 0
                 visible: opacity > 0
                 Behavior on opacity { NumberAnimation { duration: 400 } }
             }
@@ -181,20 +236,21 @@ ApplicationWindow {
                     Layout.bottomMargin: 10
 
                     IconButton {
-                        visible: win.view === 3
+                        visible: win.view > win.viewLyrics
                         glyph: ""  // flecha atrás
-                        tip: "Volver a " + win.viewNames[win.previousView] + " (Esc)"
-                        onClicked: win.view = win.previousView
+                        readonly property bool toGrid: win.view === win.viewPlaylists && playlistsView.openKey !== "" && playlistsView.fromGrid
+                        tip: "Volver a " + (toGrid ? "Playlists" : win.viewNames[win.previousView]) + " (Esc)"
+                        onClicked: win.goBack()
                     }
                     Label {
-                        visible: win.view === 3
-                        text: win.viewNames[3]
+                        visible: win.view > win.viewLyrics
+                        text: win.view === win.viewPlaylists && playlistsView.favorites ? "Favoritas" : win.viewNames[win.view]
                         font.pixelSize: 24
                         font.bold: true
                     }
                     // Navegación principal: el título de cada vista es también su pestaña
                     Row {
-                        visible: win.view !== 3
+                        visible: win.view <= win.viewLyrics
                         spacing: 18
                         Repeater {
                             model: 3
@@ -218,7 +274,7 @@ ApplicationWindow {
                                         win.view = tab.index
                                     }
                                 }
-                                ToolTip.text: "Ctrl+" + (index + 1)
+                                ToolTip.text: win.tabShortcuts[index]
                                 ToolTip.visible: tabHover.hovered && !current
                                 ToolTip.delay: 600
 
@@ -247,7 +303,7 @@ ApplicationWindow {
                         Layout.minimumWidth: 160
                         visible: win.searchVisible
                         placeholderText: win.view === 1 ? "Buscar álbumes, artistas o canciones"
-                                                        : "Buscar canciones, artistas o álbumes"
+                                       : "Buscar canciones, artistas o álbumes"
                         onTextChanged: {
                             songSearch.filterText = text
                             albumSearch.filterText = text
@@ -260,12 +316,17 @@ ApplicationWindow {
                     Layout.fillHeight: true
                     currentIndex: win.view
 
-                    SongsView { onAddFolderRequested: folderDialog.open() }
+                    SongsView {
+                        onAddFolderRequested: folderDialog.open()
+                        onSongChosen: searchField.text = ""  // clear() no se ve desde fuera de SearchField
+                    }
                     AlbumsView {
                         id: albumsView
                         onAddFolderRequested: folderDialog.open()
                     }
                     LyricsView {}
+                    PlaylistsView { id: playlistsView }
+                    StatsView {}
                     SettingsView {}
                 }
             }

@@ -10,6 +10,11 @@ Item {
     clip: true
     signal infoRequested()
     signal lyricsToggled()
+    signal queueRequested()
+    readonly property bool favorite: {
+        player.favorites.revision
+        return player.currentPath !== "" && player.favorites.isFavorite(player.currentPath)
+    }
     property bool lyricsShown: false
     // Letra en lugar de la portada (clic en la portada); la lista de la derecha sigue a la vista
     property bool coverLyrics: false
@@ -242,8 +247,41 @@ Item {
                 Layout.preferredWidth: 26
             }
             IconButton {
-                id: lyricsButton
                 Layout.leftMargin: 6
+                glyph: nowPlaying.favorite ? "\uE00B" : "\uE006"
+                tip: nowPlaying.favorite ? "Quitar de favoritas" : "Añadir a favoritas"
+                enabled: player.currentIndex >= 0
+                palette.buttonText: nowPlaying.favorite ? nowPlaying.accent
+                                  : (ApplicationWindow.window ? ApplicationWindow.window.palette.windowText : "white")
+                onClicked: player.favorites.toggle(player.currentPath)
+            }
+            IconButton {
+                glyph: "\uE90B"
+                tip: "Cola de reproducción (Ctrl+Q)"
+                onClicked: nowPlaying.queueRequested()
+
+                // Cuántas hay en la cola
+                Rectangle {
+                    visible: player.upNext.count > 0
+                    width: Math.max(16, countLabel.implicitWidth + 8)
+                    height: 16
+                    radius: 8
+                    color: nowPlaying.accent
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    anchors.margins: 2
+                    Label {
+                        id: countLabel
+                        anchors.centerIn: parent
+                        text: player.upNext.count
+                        font.pixelSize: 10
+                        font.bold: true
+                        color: ApplicationWindow.window ? ApplicationWindow.window.palette.window : "black"
+                    }
+                }
+            }
+            IconButton {
+                id: lyricsButton
                 glyph: ""
                 tip: nowPlaying.lyricsShown ? "Volver (Ctrl+3)" : "Ver letra (Ctrl+3)"
                 checked: nowPlaying.lyricsShown

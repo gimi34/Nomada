@@ -210,6 +210,8 @@ Item {
                 title: modelData.title
                 artist: modelData.artist
                 duration: modelData.duration
+                path: modelData.path
+                playlistRow: modelData.index
                 showCover: false
                 current: modelData.index === player.currentIndex
                 onActivated: player.playAlbumFrom(view.openKey, modelData.index)
