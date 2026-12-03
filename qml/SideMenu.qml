@@ -14,6 +14,7 @@ Drawer {
     signal favoritesRequested()
     signal queueRequested()
     signal miniRequested()
+    signal visualizerRequested()
 
     width: 280
     edge: Qt.LeftEdge
@@ -93,7 +94,7 @@ Drawer {
         }
         MenuRow {
             Layout.fillWidth: true
-            glyph: ""
+            glyph: "\uE9D2"
             text: "Estadísticas"
             shortcut: "Ctrl+4"
             selected: menu.currentView === 4
@@ -132,6 +133,13 @@ Drawer {
             text: "Mini reproductor"
             shortcut: "Ctrl+M"
             onClicked: menu.pick(menu.miniRequested)
+        }
+        MenuRow {
+            Layout.fillWidth: true
+            glyph: "\uE9D9"
+            text: "Visualizador"
+            shortcut: "Ctrl+5"
+            onClicked: menu.pick(menu.visualizerRequested)
         }
         MenuRow {
             Layout.fillWidth: true

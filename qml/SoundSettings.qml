@@ -85,7 +85,10 @@ ColumnLayout {
                 Label { text: "Fundido entre canciones (crossfade)" }
                 Label {
                     Layout.fillWidth: true
-                    text: "El final de una canción se mezcla con el principio de la siguiente."
+                    text: appSettings.crossfade === "auto"
+                        ? "Iguala el tempo de las dos canciones y hace coincidir sus compases, como un DJ. "
+                          + "Si sus ritmos son muy distintos, hace un fundido corto que entra a compás."
+                        : "El final de una canción se mezcla con el principio de la siguiente."
                     opacity: 0.55
                     font.pixelSize: 12
                     wrapMode: Text.WordWrap
@@ -93,8 +96,8 @@ ColumnLayout {
             }
             ComboBox {
                 id: fadeBox
-                readonly property var values: ["0", "2", "4", "6", "8", "10", "12"]
-                model: values.map(v => v === "0" ? "Desactivado" : v + " s")
+                readonly property var values: ["0", "auto", "2", "4", "6", "8", "10", "12"]
+                model: values.map(v => v === "0" ? "Desactivado" : v === "auto" ? "Al ritmo" : v + " s")
                 currentIndex: values.indexOf(appSettings.crossfade)
                 focusPolicy: Qt.NoFocus
                 onActivated: appSettings.crossfade = values[currentIndex]

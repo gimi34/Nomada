@@ -22,6 +22,7 @@ from albums import AlbumModel  # noqa: E402
 from covers import CoverProvider  # noqa: E402
 from equalizer import EqualizerFilter, preset_gains  # noqa: E402
 from levels import LevelMeter  # noqa: E402
+from spectrum import Spectrum  # noqa: E402
 from metadata import read_track  # noqa: E402
 from playlist import PlaylistModel  # noqa: E402
 from search import SearchFilterModel  # noqa: E402
@@ -61,6 +62,12 @@ model.append(tracks)
 albums = AlbumModel(model, covers)
 results["reconstruir álbumes"] = timed(albums.rebuild)
 
+# Lo que cuesta cada fila nueva al desplazar Canciones (hilo del proveedor, compite por el GIL con la interfaz)
+from PySide6.QtCore import QSize  # noqa: E402
+row_covers = [covers.url_for(t).removeprefix("image://cover/") for t in tracks if t.has_cover][::max(1, len(tracks) // 60)][:60]
+results["carátula de una fila (105 px)"] = timed(
+    lambda: [covers.requestImage(k, None, QSize(105, 105)) for k in row_covers], 3) / max(1, len(row_covers))
+
 songs = SearchFilterModel(model)
 def type_query():
     for i in range(1, 6):  # simula teclear "alvar" letra por letra
@@ -74,6 +81,12 @@ results["buscador, por tecla"] = timed(type_query) / 6
 block = (np.random.default_rng(0).standard_normal((4608, 2)) * 0.1).astype(np.float32)
 meter = LevelMeter()
 results["medidor, por bloque de audio (~96 ms)"] = timed(lambda: meter.feed(block, 48000, 0.0), 20)
+
+spectrum = Spectrum()
+results["espectro, por bloque de audio (~96 ms)"] = timed(lambda: spectrum.feed(block, 48000, 0.0), 50)
+spectrum._active = True
+spectrum.feed(block, 48000, 0.0)
+results["espectro, por fotograma (_tick)"] = timed(lambda: (spectrum._tick(), spectrum.levels, spectrum.peaks), 50)
 
 eq = EqualizerFilter()
 eq.configure(True, -4.0, preset_gains("Rock"))

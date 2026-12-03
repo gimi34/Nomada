@@ -1,7 +1,7 @@
 import hashlib
 
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QImage
+from PySide6.QtCore import QBuffer, QByteArray, QIODevice, Qt
+from PySide6.QtGui import QImage, QImageReader
 from PySide6.QtQuick import QQuickImageProvider
 
 from metadata import Track, read_cover
@@ -22,15 +22,17 @@ class CoverProvider(QQuickImageProvider):
         return f"image://cover/{key}"
 
     def requestImage(self, id, size, requestedSize):
-        image = QImage()
         path = self._paths.get(id)
         data = read_cover(path) if path else None
-        if data:
-            image.loadFromData(data)
-        if not image.isNull() and requestedSize.width() > 0 and requestedSize.height() > 0:
-            image = image.scaled(
-                requestedSize,
-                Qt.AspectRatioMode.KeepAspectRatioByExpanding,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-        return image
+        if not data:
+            return QImage()
+        # Decodifica ya al tamaño pedido: el JPEG se reduce al descomprimir (hay carátulas de 4000 px
+        # y la fila pide 105). ~3 veces más rápido que decodificar entera y escalar; ver el registro de optimizaciones.
+        buffer = QBuffer()
+        buffer.setData(QByteArray(data))
+        buffer.open(QIODevice.OpenModeFlag.ReadOnly)
+        reader = QImageReader(buffer)
+        full = reader.size()
+        if full.isValid() and requestedSize.width() > 0 and requestedSize.height() > 0:
+            reader.setScaledSize(full.scaled(requestedSize, Qt.AspectRatioMode.KeepAspectRatioByExpanding))
+        return reader.read()
