@@ -8,7 +8,9 @@ OPTIONS = {
     "lyricsSize": ("large", ("small", "medium", "large", "xlarge")),
     "lyricsAlign": ("center", ("left", "center", "right")),
     "lyricsAnchor": ("center", ("top", "center", "bottom")),
-    "crossfade": ("0", ("0", "2", "4", "6", "8", "10", "12")),  # segundos; "0" = sin fundido
+    "crossfade": ("0", ("0", "2", "4", "6", "8", "10", "12", "auto")),  # segundos; "0" = sin fundido; "auto" = al ritmo
+    # Colores del visualizador: los define qml/spectrum_themes.js
+    "visualizerTheme": ("vfd", ("vfd", "phosphor", "led", "traffic", "ice", "sunset", "vu", "accent")),
 }
 
 # Interruptores: nombre -> valor por defecto
@@ -17,6 +19,7 @@ FLAGS = {
     "autoplay": False,        # al abrir, reproducir sin pulsar nada
     "replayGain": False,      # igualar el volumen con las etiquetas ReplayGain
     "listeningStats": True,   # guardar estadísticas de escucha (solo en este equipo)
+    "visualizer": True,       # panel del visualizador al pie de Canciones, Álbumes y Letra
 }
 
 
@@ -78,3 +81,5 @@ class AppSettings(QObject):
     crossfade = _option("crossfade", changed)
     replayGain = _flag("replayGain", changed)
     listeningStats = _flag("listeningStats", changed)
+    visualizer = _flag("visualizer", changed)
+    visualizerTheme = _option("visualizerTheme", changed)

@@ -19,7 +19,7 @@ Nómada es un reproductor de música de escritorio hecho con Python, PySide6 y Q
 - **"Abrir con…"**: acepta archivos pasados por línea de comandos.
 - **Memoria**: guarda al momento la lista, la pista actual, el volumen y los modos de reproducción, así que no se pierde nada aunque la aplicación se cierre de golpe. Opcionalmente (Configuración → Sonido) sigue en el segundo donde se quedó y empieza a sonar sola al abrir.
 - **Configuración**: página propia con cuatro pestañas:
-  - **Personalización**: tema de la aplicación y botón para abrir el mini reproductor.
+  - **Personalización**: tema de la aplicación, visualizador y botón para abrir el mini reproductor.
   - **Sonido**: dispositivo de salida (audífonos, bocinas, monitor… o el predeterminado de Windows), ecualizador de 24 bandas, crossfade, volumen igualado (ReplayGain o análisis propio), balance, temporizador de apagado, medidor de intensidad de los canales y calidad del audio que suena.
   - **Biblioteca**: carpetas de música que Nómada revisa al abrirse.
   - **Letras**: tamaño, alineación y posición de la letra, con vista previa.
@@ -33,7 +33,10 @@ Formatos admitidos: MP3, FLAC, OGG, OGA, Opus, M4A, MP4, AAC, WAV, WMA y AIFF.
 ### 1.3.0
 **Sonido**
 - Ecualizador gráfico de 24 bandas con preamplificación y presets (Rock, Pop, Voces, Electrónica, Acústica, Volumen bajo de noche…).
-- Fundido entre canciones (crossfade) de 2 a 12 segundos.
+- Visualizador: analizador de espectro de 32 bandas al estilo de la pantalla fluorescente de un minicomponente de los 90, con marcas de pico, en un panel al pie de Canciones, Álbumes y Letra (arrastra su borde para cambiar la altura; se oculta en Configuración → Personalización).
+  También se abre en su propia ventana (Ctrl+5 o doble clic sobre él): se puede llevar a otro monitor, agrandar, dejar siempre visible o poner a pantalla completa (F11 o doble clic).
+  Ocho combinaciones de colores, todas en tres zonas como un medidor LED (Fluorescente, Fósforo, LED, Semáforo —verde, amarillo y rojo en el límite—, Hielo, Atardecer, Aguja de VU y «Del tema», que sigue al color de la app o de la portada): en Configuración → Personalización, con el clic derecho sobre el visualizador o con la tecla C en su ventana.
+- Fundido entre canciones (crossfade) de 2 a 12 segundos, o **al ritmo**: iguala el tempo de las dos canciones y hace coincidir sus compases.
 - Volumen igualado entre canciones: usa las etiquetas ReplayGain y, en las que no las tienen, Nómada puede analizar el volumen de toda la biblioteca.
 - Balance entre los canales izquierdo y derecho.
 - Temporizador de apagado: pausa la música a los 15, 30, 45, 60 o 90 minutos.
@@ -197,9 +200,12 @@ search.py          Filtro del buscador (sin mayúsculas ni acentos)
 metadata.py        Lectura de etiquetas, carátulas, letras e información técnica (mutagen)
 covers.py          Proveedor de carátulas para QML (image://cover/…)
 levels.py          Medidor de intensidad de los canales izquierdo y derecho
+spectrum.py        Analizador de espectro de 32 bandas para el visualizador
 audio_engine.py    Salida de audio en su propio hilo (volumen, dispositivo, pausa, búsqueda)
 equalizer.py       Ecualizador de 24 bandas
 crossfade.py       Fundido entre canciones
+automix.py         Mezcla al ritmo (plan, estirado de tempo, proceso hijo)
+rhythm.py          Detección de tempo, pulsos y compases
 loudness.py        Análisis de volumen (EBU R128) en un proceso aparte
 sleep_timer.py     Temporizador de apagado
 library.py         Carpetas de música: escaneo y vigilancia de cambios

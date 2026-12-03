@@ -35,7 +35,11 @@ ApplicationWindow {
             view = 1
             albumsView.openKey = player.albumKey
         }
+        if (spectrumWindow.reopen)
+            Qt.callLater(spectrumWindow.open)  // estaba abierta al cerrar
     }
+    // Al salir, la del visualizador se oculta sin `close()`: así recuerda que estaba abierta
+    onClosing: spectrumWindow.hide()
 
     readonly property bool searchVisible: view === 0 || (view === 1 && albumsView.openKey === "")
 
@@ -73,6 +77,7 @@ ApplicationWindow {
         playlistDialog.open()
     }
     readonly property alias trackMenu: trackMenu
+    readonly property alias spectrumWindow: spectrumWindow
 
     function toggleLyrics() {
         view = view === viewLyrics ? previousView : viewLyrics
@@ -126,6 +131,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+2"; onActivated: win.view = 1 }
     Shortcut { sequence: "Ctrl+3"; onActivated: win.toggleLyrics() }
     Shortcut { sequence: "Ctrl+4"; onActivated: win.view = win.view === win.viewStats ? win.previousView : win.viewStats }
+    Shortcut { sequence: "Ctrl+5"; onActivated: spectrumWindow.toggle() }
     Shortcut { sequence: "Ctrl+P"; onActivated: win.showPlaylist("") }
     Shortcut { sequence: "Ctrl+Q"; onActivated: queuePanel.visible ? queuePanel.close() : queuePanel.open() }
     Shortcut { sequence: "Ctrl+I"; onActivated: if (player.currentIndex >= 0) infoDialog.open() }
@@ -167,6 +173,7 @@ ApplicationWindow {
         onCreated: (key) => { if (win.view === win.viewPlaylists) win.showPlaylist(key) }
     }
     MiniPlayer { id: miniPlayer; mainWindow: win }
+    SpectrumWindow { id: spectrumWindow; mainWindow: win }
 
     SideMenu {
         id: sideMenu
@@ -180,6 +187,7 @@ ApplicationWindow {
         onFavoritesRequested: win.showPlaylist("favorites")
         onQueueRequested: queuePanel.open()
         onMiniRequested: win.enterMini()
+        onVisualizerRequested: spectrumWindow.open()
     }
 
     // ------------------------------------------------------------------ layout
@@ -328,6 +336,18 @@ ApplicationWindow {
                     PlaylistsView { id: playlistsView }
                     StatsView {}
                     SettingsView {}
+                }
+
+                // Visualizador acoplado al pie de las tres pestañas (no en las páginas del menú)
+                SpectrumDock {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: implicitHeight
+                    Layout.leftMargin: 12   // alineado con el borde de las filas de la lista
+                    Layout.rightMargin: 12
+                    Layout.bottomMargin: 12
+                    maxHeight: Math.max(minHeight, win.height * 0.35)
+                    visible: appSettings.visualizer && win.view <= win.viewLyrics
+                    onDetachRequested: spectrumWindow.open()
                 }
             }
         }

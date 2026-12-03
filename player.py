@@ -8,12 +8,14 @@ from PySide6.QtMultimedia import QMediaDevices, QMediaPlayer
 
 from albums import AlbumModel
 from audio_engine import AudioEngine
+from automix import LEAD_MS as MIX_LEAD_MS, MIN_DURATION_MS as MIX_MIN_MS, AutoMix
 from covers import CoverProvider
 from crossfade import Crossfade
 from dynamic_color import CoverAccent
 from equalizer import Equalizer
 from favorites import Favorites
 from levels import LevelMeter
+from spectrum import Spectrum
 from library import Library, collect_audio_files, path_key
 from metadata import read_audio_info, read_lyrics, read_track
 from loudness import LoudnessScanner
@@ -62,9 +64,12 @@ class Player(QObject):
         self._loudness = LoudnessScanner(self._model, self._tags, self)
         self._media = QMediaPlayer(self)
         self._meter = LevelMeter(self)
+        self._spectrum = Spectrum(self)
         self._equalizer = Equalizer(self)
-        self._engine = AudioEngine(self._media, self._equalizer.filter, self._meter, self)
+        self._engine = AudioEngine(self._media, self._equalizer.filter, (self._meter, self._spectrum), self)
         self._xfade = Crossfade(self._engine, self)
+        self._automix = AutoMix(self._engine, self._media.position, self)
+        self._automix.switched.connect(lambda: self._advance(auto=True))
         self._sleep = SleepTimer(self._media, self)
         self._balance = 0.0  # -1 = solo izquierdo, 1 = solo derecho
         self._index = -1
@@ -100,9 +105,13 @@ class Player(QObject):
         if app is not None:
             app.aboutToQuit.connect(self._stats.close)
             app.aboutToQuit.connect(self._loudness.shutdown)
+            app.aboutToQuit.connect(self._automix.shutdown)
         self._library.found.connect(self._add_tracks)
         self._library.missing.connect(self._remove_missing)
         self._library.folderRemoved.connect(self._remove_folder)
+
+        for signal in (self._up_next.changed, self.queueChanged, self.modeChanged, self._model.countChanged):
+            signal.connect(self._check_mix)
 
         self._restore()
         QTimer.singleShot(0, self._library.start)  # escaneo en segundo plano, con la ventana ya abierta
@@ -292,6 +301,7 @@ class Player(QObject):
     outputDeviceName = Property(str, lambda self: self._engine.device().description(), notify=outputDeviceChanged)
     outputFormat = Property(str, _get_output_format, notify=outputDeviceChanged)
     meter = Property(QObject, _get_meter, constant=True)
+    spectrum = Property(QObject, lambda self: self._spectrum, constant=True)
     equalizer = Property(QObject, _get_equalizer, constant=True)
 
     # ------------------------------------------------------------------- cola
@@ -343,6 +353,7 @@ class Player(QObject):
     def applyGain(self):
         """ReplayGain y balance de la canción actual (también al cambiar los ajustes)."""
         self._engine.set_gains(*self._gains_for(self._audio_info.get("gain")))
+        self._check_mix()
 
     def _audio_info_for(self, track) -> dict:
         """`read_audio_info` + la ganancia analizada por Nómada si el archivo no trae ReplayGain."""
@@ -357,9 +368,13 @@ class Player(QObject):
 
     def _maybe_prepare_crossfade(self, pos: int):
         end = self._media.duration()
+        if (self._automix.index < 0 <= self._index and end >= MIX_MIN_MS and end - pos <= MIX_LEAD_MS
+                and self._crossfade_setting() == "auto"):
+            self._prepare_mix()
         if self._xfade.index >= 0 or self._index < 0 or end <= 0 or end - pos > 12000 + CROSSFADE_LEAD_MS:
             return
-        seconds = int(QSettings().value("crossfade", OPTIONS["crossfade"][0], type=str))
+        setting = self._crossfade_setting()
+        seconds = 0 if setting == "auto" else int(setting)
         if not seconds or end - pos > seconds * 1000 + CROSSFADE_LEAD_MS or end < 3 * seconds * 1000:
             return
         i = self._next_index(auto=True)
@@ -367,11 +382,33 @@ class Player(QObject):
             track = self._model.at(i)
             self._xfade.prepare(i, track.path, self._gains_for(self._audio_info_for(track)["gain"]), seconds, end)
 
+    def _crossfade_setting(self) -> str:
+        return QSettings().value("crossfade", OPTIONS["crossfade"][0], type=str)
+
+    def _prepare_mix(self):
+        i = self._next_index(auto=True)
+        if i is not None:
+            track = self._model.at(i)
+            self._automix.prepare(i, self._track().path, track.path, self._gains_for(self._audio_info.get("gain")),
+                                  self._gains_for(self._audio_info_for(track)["gain"]))
+
+    def _check_mix(self):
+        """Cambió la cola, el modo o un ajuste: descarta la mezcla preparada si ya no es la que toca."""
+        mix = self._automix
+        if mix.index < 0 or mix.started():
+            return
+        track = self._model.at(mix.index)
+        draws = self._shuffle and self._up_next.peek() is None and self._repeat != REPEAT_ONE  # cada consulta sortea
+        if (track is None or track.path != mix.path or self._crossfade_setting() != "auto"
+                or not (draws or self._next_index(auto=True) == mix.index)):
+            mix.cancel()
+
     # ----------------------------------------------------------------- acciones
     def _load(self, i: int, play: bool = True, flush: bool = True, start_ms: int = 0):
         """`flush=False` al pasar sola a la siguiente: el final de la anterior termina de sonar.
         `start_ms`: tras un crossfade, la siguiente sigue desde donde acabó su intro."""
         self._xfade.cancel()
+        self._automix.cancel()
         self._resume = None
         self._pending_seek, self._pending_play, self._pending_flush = 0, False, True
         self._index = i
@@ -392,6 +429,7 @@ class Player(QObject):
 
     def _unload(self):
         self._xfade.cancel()
+        self._automix.cancel()
         self._media.stop()
         self._media.setSource(QUrl())
         self._engine.flush()
@@ -422,15 +460,17 @@ class Player(QObject):
         return queue[pos]
 
     def _advance(self, auto: bool):
-        prepared = auto and self._xfade.index >= 0  # su intro ya pudo empezar a sonar: es la que sigue
-        i = self._xfade.index if prepared else self._next_index(auto)
-        start_ms = self._xfade.start_ms if prepared else 0
+        fade = self._automix if self._automix.index >= 0 else self._xfade
+        prepared = auto and fade.index >= 0  # su intro ya pudo empezar a sonar: es la que sigue
+        i = fade.index if prepared else self._next_index(auto)
+        start_ms = fade.start_ms if prepared else 0
         if i is None:
             if auto:
                 self._media.stop()
             return
         if auto and i == self._index and not start_ms and self._repeat == REPEAT_ONE:  # repetir la canción
             self._xfade.cancel()
+            self._automix.cancel()
             self._stats.set_track(self._track(), self._get_playing())  # cada vuelta cuenta como escucha
             self._media.setPosition(0)
             self._media.play()
@@ -520,6 +560,7 @@ class Player(QObject):
     @Slot(int)
     def seek(self, ms: int):
         self._xfade.cancel()
+        self._automix.cancel()
         self._media.setPosition(int(ms))
         self._engine.flush(int(ms))
 

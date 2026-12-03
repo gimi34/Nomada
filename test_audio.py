@@ -1,4 +1,4 @@
-"""Autoprueba de ReplayGain y del empalme del crossfade. Uso: .venv/Scripts/python.exe test_audio.py"""
+"""Autoprueba de ReplayGain, del crossfade y de la mezcla al ritmo. Uso: .venv/Scripts/python.exe test_audio.py"""
 from types import SimpleNamespace
 
 import numpy as np
@@ -45,6 +45,85 @@ r = np.arange(300) / 300 * np.pi / 2
 assert np.allclose(y[700:1000], np.cos(r) + 2 * np.sin(r), atol=1e-5)  # potencia constante
 assert np.allclose(y[1000:], 3)               # luego B sigue sin hueco
 
+# ------------------------------------------------- mezcla al ritmo: empalmes
+# Señales continuas (rampas): cualquier frame perdido o repetido se nota. B sigue en el valor 10 000.
+MIX, SEAM = 4000, 20
+two = lambda x: np.repeat(np.asarray(x, np.float32)[:, None], 2, 1)
+mix = two(np.arange(MIX + SEAM))                   # vale su propio índice
+for late in (-100, 0, 250):                        # la que entra empieza antes, justo o después de lo pedido
+    w = _AudioWorker(EqualizerFilter(), LevelMeter())
+    w._rate, w._sink = RATE, True
+    out, asked = [], []
+    w._write = lambda s: out.append(np.array(s))
+    w._drain = lambda: None
+    w._buffered_s = lambda: 0.0
+    w.mixSwitched.connect(asked.append)
+    assert not w.mix_started()
+    w.arm_mix(mix, 50_050_000, 12_000_000, SEAM)   # de 50,05 s de A a 12 s de B
+    t = 49_900
+    while not asked:                               # A vale lo que valdría el índice: el empalme no se nota
+        w.push(two(np.arange(t, t + BLOCK) - 50_050.0), t * 1000)
+        t += BLOCK
+    assert w.mix_started() and abs(asked[0] - (12_000 - MIX // 2 + 400)) <= BLOCK, asked
+    w.push(two(np.full(BLOCK, -1.0)), t * 1000)    # bloque rezagado de A: no suena
+    w.push(None, 0)                                # y su fin tampoco corta la mezcla
+    w.cancel_mix()                                 # ya sonando: no se puede quitar
+    t = asked[0] + late
+    while t < 13_000:
+        w.push(two(np.arange(t, t + BLOCK) - 12_000.0 + MIX), t * 1000)
+        t += BLOCK
+    y = np.concatenate(out)[:, 0]
+    assert np.allclose(np.diff(y), 1, atol=0.01) and y[0] == -150, late
+    assert w._mix is None
+w.arm_mix(mix, 50_050_000, 12_000_000, SEAM)
+w.cancel_mix()
+assert w._mix is None
+
+# ------------------------------------------------- mezcla al ritmo: a tempo
+import automix  # noqa: E402
+import rhythm  # noqa: E402
+
+
+def drums(bpm, seconds, offset, rate=48000):
+    """Bombo en el primer tiempo del compás y golpe agudo en los demás."""
+    y = np.random.default_rng(0).normal(0, 0.002, seconds * rate).astype(np.float32)
+    n, k = 6000, 0
+    tt = np.arange(n) / rate
+    while (i := round((offset + k * 60 / bpm) * rate)) + n < len(y):
+        y[i:i + n] += 0.6 * np.exp(-tt * 40) * np.sin(2 * np.pi * (60 if k % 4 == 0 else 900) * tt)
+        k += 1
+    return y
+
+
+tail, head = drums(120, 75, 0.2), drums(132, 60, 0.7)
+grid = rhythm.find_grid(tail, 48000, (57, 75))
+assert abs(60 / grid.period - 120) < 0.05
+assert abs((grid.time(grid.downbeat) - 0.2 + 1) % 2 - 1) < 0.01  # fase y primer tiempo del compás
+p = automix.plan(tail, head, 48000)
+assert p.matched and abs(p.b[0] - 0.7) < 0.01, p                # entra por su primer compás
+a, b = (automix.stretch(two(x), 48000, p.out, at)[:, 0] for x, at in ((tail, p.a), (head, p.b)))
+for k in range(1, len(p.out) - 1):  # cada pulso de las dos cae en su sitio (y por tanto, juntos)
+    i = round((p.out[k] - 0.1) * 48000)
+    hits = [np.argmax(np.abs(x[i:i + 9600]) > 0.1) / 48 - 100 for x in (a, b)]
+    assert max(map(abs, hits)) < 15 and abs(hits[0] - hits[1]) < 15, (k, hits)
+y = automix.render(p, two(tail), two(head), 48000)
+assert np.abs(y).max() <= 1 and len(y) == len(a)
+i, n = round(p.a[0] * 48000), 480
+assert np.allclose(y[:n, 0], tail[i:i + n], atol=0.02)           # empieza igual que la que sale
+i, n = round(p.b[-1] * 48000), int(automix.SEAM_S * 48000)
+assert np.allclose(y[-n:, 0], head[i:i + n], atol=0.02)          # y acaba igual que la que entra
+assert automix.plan(tail, drums(160, 60, 0.7), 48000).matched is False  # tempos lejanos: fundido corto
+half = automix.plan(drums(75, 75, 0.2), drums(148, 60, 0.7), 48000)     # 75 y 148 BPM llevan el mismo ritmo
+assert half.matched
+noise = np.random.default_rng(1).normal(0, 0.1, 75 * 48000).astype(np.float32)
+assert rhythm.find_grid(noise, 48000, (57, 75)) is None
+assert automix.plan(np.zeros(75 * 48000, np.float32), head, 48000) is None
+# Final tranquilo (20 s a -12 dB) y silencio: la mezcla va antes, donde aún suena entera, y no sobre el final
+t = np.arange(len(tail)) / 48000
+quiet = tail * np.select([t < 50, t < 70], [1.0, 10 ** (-12 / 20)], 0.0).astype(np.float32)
+p = automix.plan(quiet, head, 48000)
+assert p.matched and p.a[0] < 50 and p.a[-1] < 55, p  # sin el ancla al cuerpo iba de 62 a 70 s
+
 # ------------------------------------------------- volumen analizado (BS.1770)
 from loudness import RATE, LoudnessMeter, k_filter, track_gain  # noqa: E402
 
@@ -74,4 +153,28 @@ assert measure(np.zeros(RATE * 5)).loudness() is None   # silencio
 assert measure(sine[:RATE // 5]).loudness() is None     # menos de 400 ms
 assert track_gain(-23.0, 0.1) == 5.0                    # a -18 LUFS
 assert track_gain(-30.0, 0.5) == 6.02                   # el pico la limita para no saturar
+# ------------------------------------------------------- analizador de espectro
+import spectrum  # noqa: E402
+
+spec = spectrum.Spectrum()
+spec.addViewer(); spec.addViewer(); spec.removeViewer()
+assert spec.active                                                       # queda uno mirando
+spec.removeViewer(); spec.removeViewer()
+assert not spec.active and spec._viewers == 0                            # de más no baja de cero
+spec.addViewer()
+t = np.arange(48000) / 48000
+tone = np.repeat((np.sin(2 * np.pi * 1000 * t) * 0.1).astype(np.float32)[:, None], 2, 1)  # -20 dBFS
+for i in range(0, 48000, 4608):  # en bloques como los de Qt: la ventana cruza de uno a otro
+    spec.feed(tone[i:i + 4608], 48000, 10.0 + i / 48000)
+whens = [w for w, _ in spec._pending]
+assert np.allclose(np.diff(whens), spectrum.HOP / 48000)                # una medida cada salto, sin huecos
+assert abs(whens[0] - (10.0 + spectrum.FFT_SIZE / 2 / 48000)) < 1e-9     # en el centro de su ventana
+levels = np.array([lv for _, lv in list(spec._pending)[2:]])
+band = int(np.argmax(levels.mean(axis=0)))
+assert band == int(np.argmin(abs(spectrum.CENTERS - 1000))), band       # la banda más cercana a 1 kHz
+db = levels[:, band].mean() * spectrum.RANGE_DB + spectrum.TOP_DB - spectrum.RANGE_DB - spec._tilt[band]
+assert abs(db - (-20.0)) < 1.5, db                                       # 0 dB = seno a escala completa
+far = (spectrum.CENTERS < 250) | (spectrum.CENTERS > 4000)
+assert levels[:, far].max() == 0                                         # lejos del tono, nada
+
 print("ok")

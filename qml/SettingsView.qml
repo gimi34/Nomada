@@ -3,6 +3,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import QtQuick.Dialogs
 import "themes.js" as Themes
+import "spectrum_themes.js" as SpectrumThemes
 
 // Página completa de configuración, dividida en pestañas.
 Item {
@@ -91,6 +92,111 @@ Item {
                 font.pixelSize: 11
                 color: page.accent
                 anchors.verticalCenter: nameLabel.verticalCenter
+            }
+        }
+    }
+
+    // Miniatura de colores del visualizador: un espectro quieto pintado con el tema
+    component SpectrumThemeTile: Item {
+        id: stile
+        property string themeKey
+        property string name
+        readonly property var colors: SpectrumThemes.colors(themeKey, page.accent)
+        readonly property bool selected: appSettings.visualizerTheme === themeKey
+        readonly property var levels: [0.5, 0.83, 1.0, 0.83, 0.67, 0.83, 0.5, 0.33, 0.5, 0.33, 0.17]
+        readonly property int segments: 6
+        readonly property int midFrom: colors.mid ? 4 : 5   // como en el visualizador: el último es el límite
+        readonly property real pitch: (bars.height + 2) / segments
+
+        Layout.fillWidth: true
+        Layout.preferredWidth: 1
+        implicitHeight: spreview.height + snameLabel.implicitHeight + 8
+        Accessible.role: Accessible.RadioButton
+        Accessible.name: "Colores del visualizador: " + name
+        Accessible.checked: selected
+
+        HoverHandler { id: shover; cursorShape: Qt.PointingHandCursor }
+        TapHandler { onTapped: appSettings.visualizerTheme = stile.themeKey }
+
+        Rectangle {
+            id: spreview
+            width: parent.width
+            height: 56
+            radius: 8
+            color: stile.colors.bg
+            border.width: stile.selected ? 2 : 1
+            border.color: stile.selected ? page.accent
+                        : shover.hovered ? Qt.rgba(page.fg.r, page.fg.g, page.fg.b, 0.45)
+                        : Qt.rgba(page.fg.r, page.fg.g, page.fg.b, 0.15)
+
+            Item {
+                id: bars
+                anchors.fill: parent
+                anchors.margins: 9
+                readonly property real bandWidth: width / stile.levels.length * 0.72
+                readonly property real step: (width - bandWidth) / (stile.levels.length - 1)
+
+                Repeater {
+                    model: stile.levels
+                    Item {
+                        required property real modelData
+                        required property int index
+                        readonly property int lit: Math.round(modelData * stile.segments)
+                        x: index * bars.step
+                        width: bars.bandWidth
+                        height: bars.height
+                        // Abajo, zona intermedia (si el tema la tiene) y el último segmento, el límite
+                        Rectangle {
+                            y: parent.height - Math.min(parent.lit, stile.midFrom) * stile.pitch
+                            width: parent.width
+                            height: parent.height - y
+                            color: stile.colors.low
+                        }
+                        Rectangle {
+                            visible: parent.lit > stile.midFrom
+                            y: parent.height - Math.min(parent.lit, stile.segments - 1) * stile.pitch
+                            width: parent.width
+                            height: (stile.segments - 1 - stile.midFrom) * stile.pitch
+                            color: stile.colors.mid || stile.colors.low
+                        }
+                        Rectangle {
+                            visible: parent.lit === stile.segments
+                            width: parent.width
+                            height: stile.pitch
+                            color: stile.colors.hot
+                        }
+                    }
+                }
+                // Huecos entre segmentos
+                Repeater {
+                    model: stile.segments - 1
+                    Rectangle {
+                        required property int index
+                        y: (index + 1) * stile.pitch - 2
+                        width: bars.width
+                        height: 2
+                        color: spreview.color
+                    }
+                }
+            }
+        }
+        Row {
+            anchors.top: spreview.bottom
+            anchors.topMargin: 6
+            spacing: 4
+            Label {
+                id: snameLabel
+                text: stile.name
+                font.pixelSize: 12
+                font.bold: stile.selected
+            }
+            Label {
+                visible: stile.selected
+                text: "\uE73E"  // marca de verificación
+                font.family: iconFont
+                font.pixelSize: 11
+                color: page.accent
+                anchors.verticalCenter: snameLabel.verticalCenter
             }
         }
     }
@@ -235,6 +341,52 @@ Item {
                         opacity: 0.5
                         font.pixelSize: 11
                         wrapMode: Text.WordWrap
+                    }
+                }
+
+                SettingsCard {
+                    title: "Visualizador"
+                    subtitle: "Analizador de espectro al estilo de la pantalla de un minicomponente, al pie de Canciones, "
+                            + "Álbumes y Letra; arrastra su borde de arriba para cambiar la altura. También se abre en su "
+                            + "propia ventana (Ctrl+5 o doble clic sobre él), que puedes llevar a otro monitor o poner a pantalla completa."
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        spacing: 12
+                        Label { Layout.fillWidth: true; text: "Mostrar el panel bajo las vistas" }
+                        Switch {
+                            checked: appSettings.visualizer
+                            focusPolicy: Qt.NoFocus
+                            onToggled: appSettings.visualizer = checked
+                            Accessible.name: "Mostrar el panel del visualizador bajo las vistas"
+                        }
+                    }
+                    Label { text: "Colores"; font.bold: true }
+                    GridLayout {
+                        Layout.fillWidth: true
+                        columns: Math.max(2, Math.min(4, Math.floor(width / 140)))
+                        columnSpacing: 12
+                        rowSpacing: 12
+                        Repeater {
+                            model: SpectrumThemes.list
+                            SpectrumThemeTile {
+                                required property var modelData
+                                themeKey: modelData.key
+                                name: modelData.name
+                            }
+                        }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: "«Del tema» usa el color de acento de la aplicación (con el tema «Dinámico», el de la portada). "
+                            + "También se cambian con el clic derecho sobre el visualizador, o con la tecla C en su ventana."
+                        opacity: 0.5
+                        font.pixelSize: 11
+                        wrapMode: Text.WordWrap
+                    }
+                    Button {
+                        text: "Abrir en una ventana"
+                        onClicked: page.win.spectrumWindow.open()
                     }
                 }
 
