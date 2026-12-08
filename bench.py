@@ -10,7 +10,6 @@ import sys
 import tempfile
 import time
 
-from PySide6.QtCore import QSettings
 from PySide6.QtGui import QGuiApplication
 import numpy as np
 
@@ -24,6 +23,7 @@ from equalizer import EqualizerFilter, preset_gains  # noqa: E402
 from levels import LevelMeter  # noqa: E402
 from spectrum import Spectrum  # noqa: E402
 from metadata import read_track  # noqa: E402
+from profiles import profile_settings  # noqa: E402
 from playlist import PlaylistModel  # noqa: E402
 from search import SearchFilterModel  # noqa: E402
 from tag_cache import TagCache  # noqa: E402
@@ -39,9 +39,9 @@ def timed(fn, repeat=5):
     return statistics.median(samples)
 
 
-paths = [p for p in json.loads(QSettings().value("playlist", "[]", type=str)) if os.path.isfile(p)]
+paths = [p for p in json.loads(profile_settings().value("playlist", "[]", type=str)) if os.path.isfile(p)]
 if not paths:
-    sys.exit("No hay canciones en la lista guardada: abre Nómada y agrega música primero.")
+    sys.exit("No hay canciones en la lista guardada del perfil activo: abre Nómada y agrega música primero.")
 covers = CoverProvider()
 
 tracks = [read_track(p) for p in paths]  # calienta la caché de disco

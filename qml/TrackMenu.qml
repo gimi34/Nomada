@@ -15,6 +15,12 @@ Menu {
         player.favorites.revision
         return path !== "" && player.favorites.isFavorite(path)
     }
+    // Episodios (perfil Podcast)
+    readonly property bool podcast: profiles.activeType === "podcast"
+    readonly property bool listened: {
+        player.episodes.revision
+        return path !== "" && player.episodes.listened(path)
+    }
 
     function openFor(item) {
         target = item
@@ -40,6 +46,16 @@ Menu {
         text: "Añadir a la cola"
         enabled: root.row >= 0
         onTriggered: player.upNext.add(root.row)
+    }
+    Entry {
+        text: root.listened ? "Marcar como no escuchado" : "Marcar como escuchado"
+        visible: root.podcast && root.path !== ""
+        onTriggered: player.episodes.setListened(root.path, !root.listened)
+    }
+    Entry {
+        text: "Mover a temporada…"
+        visible: root.podcast && root.path !== ""
+        onTriggered: root.appWindow.openSeasonDialog([root.path], root.target.title)
     }
     MenuSeparator {}
     Entry {

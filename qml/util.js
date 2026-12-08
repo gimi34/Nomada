@@ -9,6 +9,15 @@ function fmt(ms) {
                    : m + ":" + ss
 }
 
+// Une las partes que tienen texto: sin artista no queda un «  ·  Álbum» suelto
+function join(parts, sep) {
+    return parts.filter(p => p).join(sep ?? "  ·  ")
+}
+
+function episodes(n) {
+    return n === 1 ? "1 episodio" : n + " episodios"
+}
+
 function songs(n) {
     return n === 1 ? "1 canción" : n + " canciones"
 }

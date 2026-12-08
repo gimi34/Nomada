@@ -258,6 +258,7 @@ Item {
                     { glyph: "", text: "Sonido" },
                     { glyph: "\uE8F1", text: "Biblioteca" },
                     { glyph: "", text: "Letras" },
+                    { glyph: "", text: "Perfiles" },
                 ]
                 TabButton {
                     id: tabButton
@@ -411,9 +412,10 @@ Item {
             // ------------------------------------------------------------ biblioteca
             SettingsPage {
                 SettingsCard {
-                    title: "Carpetas de música"
+                    title: "Carpetas de «" + profiles.activeName + "»"
                     subtitle: "Nómada busca canciones en estas carpetas (y sus subcarpetas) al abrirse, y añade "
-                            + "solas las que copies después. Si borras un archivo, desaparece de la lista."
+                            + "solas las que copies después. Si borras un archivo, desaparece de la lista. "
+                            + "Cada perfil tiene sus propias carpetas."
 
                     Repeater {
                         model: player.library.folders
@@ -621,10 +623,209 @@ Item {
                     }
                 }
             }
+
+            // -------------------------------------------------------------- perfiles
+            SettingsPage {
+                SettingsCard {
+                    title: "Perfiles"
+                    subtitle: "Cada perfil tiene su biblioteca (carpetas, lista y cola) y sus ajustes: tema, ecualizador, "
+                            + "reproducción, visualizador y letra. El volumen, la salida de audio, las playlists, "
+                            + "las favoritas y las estadísticas son comunes. También se cambia desde el menú lateral "
+                            + "(Ctrl+Shift+P)."
+
+                    Repeater {
+                        model: profiles.items
+                        RowLayout {
+                            id: profileRow
+                            required property var modelData
+                            readonly property bool current: modelData.id === profiles.active
+                            Layout.fillWidth: true
+                            spacing: 12
+
+                            Label {
+                                text: profileRow.modelData.type === "podcast" ? "" : ""
+                                font.family: iconFont
+                                font.pixelSize: 18
+                                color: profileRow.current ? page.accent : page.fg
+                            }
+                            ColumnLayout {
+                                spacing: 0
+                                Label {
+                                    text: profileRow.modelData.name
+                                    font.bold: profileRow.current
+                                }
+                                Label {
+                                    text: [profileRow.modelData.type === "podcast" ? "Podcast" : "Música",
+                                           profileRow.modelData.builtin ? "De fábrica" : "",
+                                           profileRow.modelData.id === profiles.defaultProfile ? "Al abrir" : ""]
+                                          .filter(s => s).join(" · ")
+                                    opacity: 0.55
+                                    font.pixelSize: 12
+                                }
+                            }
+                            Item { Layout.fillWidth: true }
+                            Label {
+                                visible: profileRow.current
+                                text: "En uso"
+                                color: page.accent
+                                font.bold: true
+                            }
+                            Button {
+                                visible: !profileRow.current
+                                text: "Usar"
+                                onClicked: page.win.switchProfile(profileRow.modelData.id)
+                            }
+                            IconButton {
+                                glyph: String.fromCharCode(0xE712)  // «Más»
+                                size: 14
+                                tip: "Más opciones de «" + profileRow.modelData.name + "»"
+                                onClicked: profileMenu.popup()
+                                Menu {
+                                    id: profileMenu
+                                    MenuItem {
+                                        text: "Renombrar…"
+                                        onTriggered: profileManager.rename(profileRow.modelData)
+                                    }
+                                    MenuItem {
+                                        text: "Duplicar…"
+                                        onTriggered: profileManager.duplicate(profileRow.modelData)
+                                    }
+                                    MenuItem {
+                                        text: "Exportar…"
+                                        onTriggered: profileManager.exportProfile(profileRow.modelData)
+                                    }
+                                    MenuItem {
+                                        text: "Restaurar valores…"
+                                        onTriggered: profileManager.restore(profileRow.modelData)
+                                    }
+                                    // Los de fábrica no se borran: sin la opción (ni su separador)
+                                    MenuSeparator {
+                                        visible: !profileRow.modelData.builtin
+                                        height: visible ? implicitHeight : 0
+                                    }
+                                    MenuItem {
+                                        visible: !profileRow.modelData.builtin
+                                        height: visible ? implicitHeight : 0
+                                        text: "Eliminar…"
+                                        onTriggered: profileManager.remove(profileRow.modelData)
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.topMargin: 6
+                        spacing: 8
+                        Button {
+                            text: "Nuevo perfil…"
+                            highlighted: true
+                            onClicked: profileManager.newProfile()
+                        }
+                        Button {
+                            text: "Importar…"
+                            onClicked: profileManager.importProfile()
+                        }
+                    }
+
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.topMargin: 10
+                        spacing: 12
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 0
+                            Label { text: "Al abrir Nómada" }
+                            Label {
+                                Layout.fillWidth: true
+                                text: "El perfil con el que empieza. Siempre puedes cambiarlo después."
+                                opacity: 0.55
+                                font.pixelSize: 12
+                                wrapMode: Text.WordWrap
+                            }
+                        }
+                        ComboBox {
+                            id: defaultBox
+                            Layout.preferredWidth: 220
+                            model: [{ id: "", name: "El último usado" }, ...profiles.items]
+                            textRole: "name"
+                            valueRole: "id"
+                            currentIndex: { count; return indexOfValue(profiles.defaultProfile) }  // también al cambiar la lista
+                            Accessible.name: "Perfil al abrir Nómada"
+                            onActivated: (index) => {
+                                profiles.defaultProfile = valueAt(index)
+                                currentIndex = Qt.binding(() => { count; return indexOfValue(profiles.defaultProfile) })
+                            }
+                        }
+                    }
+                }
+
+                SettingsCard {
+                    title: "Secciones de «" + profiles.activeName + "»"
+                    subtitle: profiles.activeType === "podcast"
+                        ? "Perfil de tipo Podcast: lista de episodios con su progreso, velocidad y saltos de 15 y 30 s. "
+                          + "Cada episodio sigue donde se quedó. Elige qué más se ve."
+                        : "Perfil de tipo Música. Elige qué secciones se ven en el menú y en las pestañas."
+
+                    SwitchRow {
+                        name: profiles.activeType === "podcast" ? "Temporadas" : "Álbumes"
+                        hint: profiles.activeType === "podcast"
+                            ? "Los episodios agrupados por temporada. También puedes asignar una a mano con "
+                              + "«Mover a temporada…» en el menú del episodio."
+                            : "Las canciones agrupadas por álbum, con su portada."
+                        settingKey: "showAlbums"
+                    }
+                    SwitchRow {
+                        visible: profiles.activeType !== "podcast"
+                        enabled: appSettings.showAlbums
+                        Layout.leftMargin: 20
+                        name: "Sin clasificar"
+                        hint: "Dentro de Álbumes, las canciones sin etiqueta de álbum, en una lista aparte. Apagado, solo "
+                            + "se ven en Canciones. Nunca se agrupan por carpeta ni como «Desconocido»."
+                        settingKey: "showUnsorted"
+                    }
+                    ChoiceRow {
+                        visible: profiles.activeType === "podcast"
+                        enabled: appSettings.showAlbums
+                        Layout.leftMargin: 20
+                        name: "Agrupar por"
+                        settingKey: "seasonsBy"
+                        options: [{ value: "folder", text: "Carpeta" }, { value: "name", text: "Nombre del archivo" }]
+                    }
+                    Label {
+                        visible: profiles.activeType === "podcast" && appSettings.showAlbums
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 20
+                        text: appSettings.seasonsBy === "folder"
+                            ? "Cada carpeta con episodios es una temporada, con su nombre."
+                            : "La temporada sale del nombre: «T3», «S03E05», «Temporada 3» (o de la subcarpeta, si "
+                              + "está en una). Los que no la dicen quedan en «Sin temporada»."
+                        opacity: 0.55
+                        font.pixelSize: 12
+                        wrapMode: Text.WordWrap
+                    }
+                    SwitchRow {
+                        name: "Letra"
+                        hint: "La letra de lo que suena, en su pestaña y en lugar de la portada."
+                        settingKey: "showLyrics"
+                    }
+                    SwitchRow {
+                        name: "Visualizador"
+                        hint: "El panel del espectro al pie de las pestañas. Su ventana propia (Ctrl+5) sigue disponible."
+                        settingKey: "visualizer"
+                    }
+                    SwitchRow {
+                        name: "Estadísticas"
+                        hint: "En el menú lateral. Lo que escuchas se sigue guardando si está activado en Biblioteca."
+                        settingKey: "showStats"
+                    }
+                }
+            }
         }
     }
 
     SystemPalette { id: sysPalette }
+    ProfileManager { id: profileManager }
 
     // --------------------------------------------------------------- diálogos
     FolderDialog {

@@ -69,7 +69,7 @@ def read_track(path: str) -> Track:
     return Track(
         path=path,
         title=tags.get("title") or Path(path).stem,
-        artist=tags.get("artist") or "Artista desconocido",
+        artist=tags.get("artist", ""),  # vacío, no «Artista desconocido»: no se agrupa por un valor inventado
         album=tags.get("album", ""),
         album_artist=tags.get("albumartist", ""),
         year=tags.get("date", "")[:4],

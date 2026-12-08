@@ -9,6 +9,7 @@ ColumnLayout {
 
     readonly property var info: player.audioInfo
     readonly property bool hasTrack: player.currentIndex >= 0
+    readonly property bool podcast: profiles.activeType === "podcast"
     // Solo los datos de calidad (el resto ya está en «Información de la canción»)
     readonly property var qualityLabels: ["Formato", "Tipo", "Calidad", "Bitrate", "Canales", "ReplayGain"]
     readonly property var qualityRows: (info.rows ?? []).filter(r => qualityLabels.indexOf(r.label) >= 0)
@@ -76,8 +77,36 @@ ColumnLayout {
     SettingsCard {
         title: "Reproducción"
 
+        // Perfil Podcast: velocidad en lugar del fundido (los episodios no se mezclan)
         RowLayout {
             Layout.fillWidth: true
+            visible: sound.podcast
+            spacing: 12
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 2
+                Label { text: "Velocidad" }
+                Label {
+                    Layout.fillWidth: true
+                    text: "Más rápido o más lento sin cambiar el tono de la voz. También desde el botón junto a "
+                        + "los controles. En los perfiles de tipo Podcast no hay fundido entre episodios."
+                    opacity: 0.55
+                    font.pixelSize: 12
+                    wrapMode: Text.WordWrap
+                }
+            }
+            ComboBox {
+                readonly property var values: ["0.75", "1", "1.25", "1.5", "2"]
+                model: values.map(v => v.replace(".", ",") + "x")
+                currentIndex: values.indexOf(appSettings.speed)
+                focusPolicy: Qt.NoFocus
+                onActivated: appSettings.speed = values[currentIndex]
+                Accessible.name: "Velocidad"
+            }
+        }
+        RowLayout {
+            Layout.fillWidth: true
+            visible: !sound.podcast
             spacing: 12
             ColumnLayout {
                 Layout.fillWidth: true
@@ -199,37 +228,11 @@ ColumnLayout {
     }
 
     // --------------------------------------------------------------- al abrir
-    component SwitchRow: RowLayout {
-        id: row
-        property string name
-        property string hint
-        property string settingKey
-        Layout.fillWidth: true
-        spacing: 12
-        ColumnLayout {
-            Layout.fillWidth: true
-            spacing: 2
-            Label { text: row.name }
-            Label {
-                Layout.fillWidth: true
-                text: row.hint
-                opacity: 0.55
-                font.pixelSize: 12
-                wrapMode: Text.WordWrap
-            }
-        }
-        Switch {
-            checked: appSettings[row.settingKey]
-            focusPolicy: Qt.NoFocus
-            onToggled: appSettings[row.settingKey] = checked
-            Accessible.name: row.name
-        }
-    }
-
     SettingsCard {
         title: "Al abrir Nómada"
 
         SwitchRow {
+            visible: !sound.podcast  // en Podcast cada episodio sigue siempre donde se quedó
             name: "Continuar donde se quedó"
             hint: "La canción sigue desde el segundo en que la dejaste, no desde el principio."
             settingKey: "resumePosition"

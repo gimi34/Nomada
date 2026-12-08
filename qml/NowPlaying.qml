@@ -16,8 +16,43 @@ Item {
         return player.currentPath !== "" && player.favorites.isFavorite(player.currentPath)
     }
     property bool lyricsShown: false
+    readonly property bool podcast: profiles.activeType === "podcast"
     // Letra en lugar de la portada (clic en la portada); la lista de la derecha sigue a la vista
     property bool coverLyrics: false
+
+    // El perfil oculta la letra: tampoco en lugar de la portada
+    Connections {
+        target: appSettings
+        function onChanged() { if (!appSettings.showLyrics) nowPlaying.coverLyrics = false }
+    }
+
+    // Retroceder o avanzar dentro del episodio (perfil Podcast), en lugar de anterior y siguiente
+    component SkipButton: IconButton {
+        id: skipButton
+        property int seconds
+        glyph: seconds < 0 ? "" : ""  // flecha curva hacia atrás / hacia delante
+        size: 24
+        tip: (seconds < 0 ? "Retroceder " : "Avanzar ") + Math.abs(seconds) + " s"
+        enabled: player.currentIndex >= 0
+        onClicked: player.skip(seconds * 1000)
+        Accessible.name: tip
+        Label {
+            anchors.horizontalCenter: parent.horizontalCenter
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: -2
+            text: Math.abs(skipButton.seconds)
+            font.pixelSize: 9
+            font.bold: true
+            opacity: skipButton.enabled ? 0.85 : 0.4
+        }
+    }
+    component SpeedItem: MenuItem {
+        required property string value
+        text: value.replace(".", ",") + "x"
+        checkable: true
+        checked: appSettings.speed === value
+        onTriggered: appSettings.speed = value
+    }
 
     readonly property real coverSize: Math.max(140, Math.min(width - 80, height - 400))
     readonly property color accent: ApplicationWindow.window ? ApplicationWindow.window.accent : "#ff7a1a"
@@ -75,8 +110,12 @@ Item {
             glyphSize: nowPlaying.coverSize / 3
             decodeSize: 600
 
-            HoverHandler { id: coverHover; cursorShape: Qt.PointingHandCursor }
-            TapHandler { onTapped: nowPlaying.coverLyrics = true }
+            HoverHandler {
+                id: coverHover
+                enabled: appSettings.showLyrics
+                cursorShape: Qt.PointingHandCursor
+            }
+            TapHandler { enabled: appSettings.showLyrics; onTapped: nowPlaying.coverLyrics = true }
             ToolTip.text: "Ver letra"
             ToolTip.visible: coverHover.hovered
             ToolTip.delay: 600
@@ -114,7 +153,7 @@ Item {
                 }
                 Label {
                     Layout.fillWidth: true
-                    text: player.artist + (player.album ? "  ·  " + player.album : "")
+                    text: Util.join([player.artist, player.album])
                     opacity: 0.7
                     elide: Text.ElideRight
                 }
@@ -144,8 +183,8 @@ Item {
             Layout.topMargin: -10
             visible: !nowPlaying.coverLyrics
             text: player.currentIndex >= 0
-                  ? player.artist + (player.album ? "  ·  " + player.album : "")
-                  : "Agrega canciones para empezar"
+                  ? Util.join([player.artist, player.album])
+                  : nowPlaying.podcast ? "Agrega episodios para empezar" : "Agrega canciones para empezar"
             opacity: 0.7
             elide: Text.ElideRight
             horizontalAlignment: Text.AlignHCenter
@@ -195,11 +234,39 @@ Item {
                 glyph: ""; tip: "Aleatorio"
                 checked: player.shuffle
                 onClicked: player.shuffle = !player.shuffle
+                visible: !nowPlaying.podcast
+            }
+            ToolButton {
+                id: speedButton
+                visible: nowPlaying.podcast
+                leftPadding: 8
+                rightPadding: 8
+                text: appSettings.speed.replace(".", ",") + "x"
+                font.pixelSize: 13
+                font.bold: appSettings.speed !== "1"
+                checked: appSettings.speed !== "1"
+                focusPolicy: Qt.NoFocus
+                ToolTip.text: "Velocidad"
+                ToolTip.visible: hovered && !speedMenu.visible
+                ToolTip.delay: 600
+                Accessible.name: "Velocidad: " + text
+                onClicked: speedMenu.popup(speedButton, 0, speedButton.height)
+
+                Menu {
+                    id: speedMenu
+                    SpeedItem { value: "0.75" }
+                    SpeedItem { value: "1" }
+                    SpeedItem { value: "1.25" }
+                    SpeedItem { value: "1.5" }
+                    SpeedItem { value: "2" }
+                }
             }
             IconButton {
                 glyph: ""; size: 20; tip: "Anterior (Ctrl+←)"
                 onClicked: player.previous()
+                visible: !nowPlaying.podcast
             }
+            SkipButton { seconds: -15; visible: nowPlaying.podcast }
             RoundButton {
                 implicitWidth: 64
                 implicitHeight: 64
@@ -213,7 +280,9 @@ Item {
             IconButton {
                 glyph: ""; size: 20; tip: "Siguiente (Ctrl+→)"
                 onClicked: player.next()
+                visible: !nowPlaying.podcast
             }
+            SkipButton { seconds: 30; visible: nowPlaying.podcast }
             IconButton {
                 glyph: player.repeatMode === 2 ? "" : ""
                 tip: ["Repetir: desactivado", "Repetir: todo", "Repetir: una"][player.repeatMode]
@@ -282,6 +351,7 @@ Item {
             }
             IconButton {
                 id: lyricsButton
+                visible: appSettings.showLyrics
                 glyph: ""
                 tip: nowPlaying.lyricsShown ? "Volver (Ctrl+3)" : "Ver letra (Ctrl+3)"
                 checked: nowPlaying.lyricsShown

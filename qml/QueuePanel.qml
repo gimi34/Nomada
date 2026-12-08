@@ -106,7 +106,7 @@ Drawer {
                         }
                         Label {
                             Layout.fillWidth: true
-                            text: item.modelData.artist + "  ·  " + Util.fmt(item.modelData.duration)
+                            text: Util.join([item.modelData.artist, Util.fmt(item.modelData.duration)])
                             elide: Text.ElideRight
                             opacity: 0.6
                             font.pixelSize: 12

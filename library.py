@@ -7,9 +7,10 @@ import json
 import os
 from pathlib import Path
 
-from PySide6.QtCore import QFileSystemWatcher, QObject, QRunnable, QSettings, QThreadPool, QTimer, Property, Signal, Slot
+from PySide6.QtCore import QFileSystemWatcher, QObject, QRunnable, QThreadPool, QTimer, Property, Signal, Slot
 
 from metadata import AUDIO_EXTENSIONS, read_track
+from profiles import profile_settings
 
 RESCAN_DELAY_MS = 2000  # tras un cambio en disco: esperar a que termine de copiarse
 
@@ -47,9 +48,9 @@ def _inside(path_k: str, folder_k: str) -> bool:
 
 
 class _ScanJob(QRunnable):
-    def __init__(self, folders: list[str], known: set[str], done):
+    def __init__(self, generation: int, folders: list[str], known: set[str], done):
         super().__init__()
-        self._folders, self._known, self._done = folders, known, done
+        self._generation, self._folders, self._known, self._done = generation, folders, known, done
 
     def run(self):
         new, seen, dirs = [], set(), []
@@ -65,7 +66,7 @@ class _ScanJob(QRunnable):
         # Canciones de estas carpetas que ya no están en disco
         missing = [k for k in self._known if k not in seen and any(_inside(k, f) for f in folder_keys)
                    and not os.path.exists(k)]
-        self._done.emit([read_track(p) for p in new], missing, dirs)
+        self._done.emit(self._generation, [read_track(p) for p in new], missing, dirs)
 
 
 class Library(QObject):
@@ -76,17 +77,14 @@ class Library(QObject):
     found = Signal(list)          # Track nuevos
     missing = Signal(list)        # claves (`path_key`) de canciones borradas del disco
     folderRemoved = Signal(str)   # carpeta que se quitó: sus canciones salen de la lista
-    _done = Signal(object, object, object)  # desde el hilo del escaneo (en cola)
+    _done = Signal(int, object, object, object)  # desde el hilo del escaneo (en cola)
 
     def __init__(self, known_paths, parent=None):
         """`known_paths()`: rutas que ya están en la lista."""
         super().__init__(parent)
         self._known_paths = known_paths
-        raw = QSettings().value("folders", None, type=str)
-        try:
-            self._folders = json.loads(raw) if raw else None  # None = nunca se configuró
-        except ValueError:
-            self._folders = None
+        self._folders = self._read_folders()
+        self._generation = 0  # sube al cambiar de perfil: el escaneo que siga en marcha se descarta
         self._scanning = False
         self._again = False
         self._watcher = QFileSystemWatcher(self)
@@ -94,6 +92,25 @@ class Library(QObject):
         self._rescan_timer = QTimer(self, singleShot=True, interval=RESCAN_DELAY_MS)
         self._rescan_timer.timeout.connect(self.rescan)
         self._done.connect(self._on_done)
+
+    @staticmethod
+    def _read_folders() -> list[str] | None:
+        raw = profile_settings().value("folders", None, type=str)
+        try:
+            return json.loads(raw) if raw else None  # None = nunca se configuró
+        except ValueError:
+            return None
+
+    def reload(self):
+        """Otro perfil: deja de vigilar las carpetas del anterior y escanea las suyas."""
+        self._rescan_timer.stop()
+        self._generation += 1
+        self._again = False
+        if self._watcher.directories():
+            self._watcher.removePaths(self._watcher.directories())
+        self._folders = self._read_folders()
+        self.foldersChanged.emit()
+        self.start()
 
     def start(self):
         """Al abrir: la primera vez adopta las carpetas de la música que ya había en la lista."""
@@ -103,7 +120,7 @@ class Library(QObject):
         self.rescan()
 
     def _save(self):
-        QSettings().setValue("folders", json.dumps(self._folders))
+        profile_settings().setValue("folders", json.dumps(self._folders))
         self.foldersChanged.emit()
 
     # ------------------------------------------------------------- acciones
@@ -138,19 +155,20 @@ class Library(QObject):
         self._scanning = True
         self.scanningChanged.emit()
         known = {path_key(p) for p in self._known_paths()}
-        QThreadPool.globalInstance().start(_ScanJob(list(self._folders), known, self._done))
+        QThreadPool.globalInstance().start(_ScanJob(self._generation, list(self._folders), known, self._done))
 
-    def _on_done(self, tracks, missing, dirs):
-        watched = set(self._watcher.directories())
-        wanted = set(dirs)
-        if watched - wanted:
-            self._watcher.removePaths(list(watched - wanted))
-        if wanted - watched:
-            self._watcher.addPaths(list(wanted - watched))
-        if missing:
-            self.missing.emit(missing)
-        if tracks:
-            self.found.emit(tracks)
+    def _on_done(self, generation, tracks, missing, dirs):
+        if generation == self._generation:  # si no, es de las carpetas de otro perfil
+            watched = set(self._watcher.directories())
+            wanted = set(dirs)
+            if watched - wanted:
+                self._watcher.removePaths(list(watched - wanted))
+            if wanted - watched:
+                self._watcher.addPaths(list(wanted - watched))
+            if missing:
+                self.missing.emit(missing)
+            if tracks:
+                self.found.emit(tracks)
         self._scanning = False
         self.scanningChanged.emit()
         if self._again:

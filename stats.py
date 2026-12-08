@@ -26,6 +26,15 @@ def split_artists(text: str) -> list[str]:
     return [a for a in _SEPARATORS.split(text) if a]
 
 
+# Lo que las versiones anteriores guardaban cuando la canción no tenía artista
+_LEGACY_UNKNOWN = "Artista desconocido"
+
+
+def _artist(text: str | None) -> str:
+    """El artista guardado, o "" si no lo había (también en escuchas de versiones anteriores)."""
+    return "" if not text or text == _LEGACY_UNKNOWN else text
+
+
 class ListeningStats(QObject):
     """Expuesto a QML como `player.stats`."""
 
@@ -112,7 +121,7 @@ class ListeningStats(QObject):
         where = "played_at >= ?" if days > 0 else "+played_at >= ?"
         plays, total_ms, songs = q("SELECT COUNT(*), COALESCE(SUM(listened_ms), 0), COUNT(DISTINCT path) "
                                    f"FROM plays WHERE {where}", (since,)).fetchone()
-        top_songs = [{"path": p, "title": t, "artist": a, "plays": n, "ms": ms}
+        top_songs = [{"path": p, "title": t, "artist": _artist(a), "plays": n, "ms": ms}
                      for p, t, a, n, ms in q(
                          "SELECT path, title, artist, COUNT(*) AS n, SUM(listened_ms) AS ms FROM plays "
                          f"WHERE {where} GROUP BY path ORDER BY n DESC, ms DESC LIMIT ?", (since, TOP))]
@@ -121,6 +130,8 @@ class ListeningStats(QObject):
         by_artist = defaultdict(lambda: [0, 0, ""])
         for artist, n, ms in q("SELECT artist, COUNT(*), SUM(listened_ms) FROM plays "
                                f"WHERE {where} GROUP BY artist", (since,)):
+            if not _artist(artist):
+                continue  # sin artista: no se inventa uno
             for name in split_artists(artist) or [artist]:
                 entry = by_artist[name.casefold()]
                 entry[0] += n
@@ -129,7 +140,7 @@ class ListeningStats(QObject):
         top_artists = [{"name": name, "plays": n, "ms": ms}
                        for n, ms, name in sorted(by_artist.values(), key=lambda e: (-e[0], -e[1]))[:TOP]]
 
-        top_albums = [{"title": al, "artist": ar, "plays": n, "ms": ms}
+        top_albums = [{"title": al, "artist": _artist(ar), "plays": n, "ms": ms}
                       for al, ar, n, ms in q(
                           "SELECT album, artist, COUNT(*) AS n, SUM(listened_ms) AS ms FROM plays "
                           f"WHERE {where} AND album != '' GROUP BY album ORDER BY n DESC, ms DESC LIMIT ?",

@@ -1,6 +1,8 @@
 from PySide6.QtCore import QObject, QSettings, Qt, Property, Signal
 from PySide6.QtGui import QGuiApplication
 
+from profiles import PODCAST_TYPE, active_type, profile_settings
+
 # nombre -> (valor por defecto, valores permitidos)
 OPTIONS = {
     "theme": ("orange", ("orange", "midnight", "forest", "sunset", "arctic", "burgundy", "monochrome",
@@ -11,6 +13,8 @@ OPTIONS = {
     "crossfade": ("0", ("0", "2", "4", "6", "8", "10", "12", "auto")),  # segundos; "0" = sin fundido; "auto" = al ritmo
     # Colores del visualizador: los define qml/spectrum_themes.js
     "visualizerTheme": ("vfd", ("vfd", "phosphor", "led", "traffic", "ice", "sunset", "vu", "accent")),
+    "speed": ("1", ("0.75", "1", "1.25", "1.5", "2")),  # velocidad; solo en perfiles de tipo Podcast
+    "seasonsBy": ("folder", ("folder", "name")),  # temporadas (Podcast): por carpeta o por el nombre del archivo
 }
 
 # Interruptores: nombre -> valor por defecto
@@ -20,14 +24,28 @@ FLAGS = {
     "replayGain": False,      # igualar el volumen con las etiquetas ReplayGain
     "listeningStats": True,   # guardar estadísticas de escucha (solo en este equipo)
     "visualizer": True,       # panel del visualizador al pie de Canciones, Álbumes y Letra
+    # Secciones que muestra el perfil
+    "showAlbums": True,
+    "showLyrics": True,
+    "showStats": True,
+    "showUnsorted": True,  # «Sin clasificar» en Álbumes: las canciones sin etiqueta de álbum
 }
+
+# En los perfiles de tipo Podcast cambian estos valores por defecto: una interfaz más sencilla
+PODCAST_DEFAULTS = {"showLyrics": False, "visualizer": False}  # «Álbumes» es Temporadas: se ve
+
+GLOBAL = {"listeningStats"}  # iguales en todos los perfiles; el resto es de cada perfil
+
+
+def _store(name: str) -> QSettings:
+    return QSettings() if name in GLOBAL else profile_settings()
 
 
 def _flag(name: str, notify: Signal):
     def setter(self, value):
         if bool(value) != self._values[name]:
             self._values[name] = bool(value)
-            QSettings().setValue(name, bool(value))
+            _store(name).setValue(name, bool(value))
             self.changed.emit()
 
     return Property(bool, lambda self: self._values[name], setter, notify=notify)
@@ -50,19 +68,27 @@ class AppSettings(QObject):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        s = QSettings()
         self._values = {}
+        self._read()
+
+    def _read(self):
+        defaults = PODCAST_DEFAULTS if active_type() == PODCAST_TYPE else {}
         for name, (default, allowed) in OPTIONS.items():
-            value = s.value(name, default, type=str)
+            value = _store(name).value(name, default, type=str)
             self._values[name] = value if value in allowed else default
         for name, default in FLAGS.items():
-            self._values[name] = s.value(name, default, type=bool)
+            self._values[name] = _store(name).value(name, defaults.get(name, default), type=bool)
         self._apply_theme()
+
+    def reload(self):
+        """Otro perfil: sus preferencias."""
+        self._read()
+        self.changed.emit()
 
     def _set(self, name: str, value: str):
         if value in OPTIONS[name][1] and value != self._values[name]:
             self._values[name] = value
-            QSettings().setValue(name, value)
+            _store(name).setValue(name, value)
             if name == "theme":
                 self._apply_theme()
             self.changed.emit()
@@ -83,3 +109,9 @@ class AppSettings(QObject):
     listeningStats = _flag("listeningStats", changed)
     visualizer = _flag("visualizer", changed)
     visualizerTheme = _option("visualizerTheme", changed)
+    speed = _option("speed", changed)
+    seasonsBy = _option("seasonsBy", changed)
+    showAlbums = _flag("showAlbums", changed)
+    showLyrics = _flag("showLyrics", changed)
+    showStats = _flag("showStats", changed)
+    showUnsorted = _flag("showUnsorted", changed)

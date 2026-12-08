@@ -13,7 +13,7 @@ from PySide6.QtCore import QStandardPaths
 
 from metadata import Track, read_track
 
-VERSION = 1  # súbelo si cambia lo que read_track extrae: invalida toda la caché
+VERSION = 2  # súbelo si cambia lo que read_track extrae: invalida toda la caché (2: sin «Artista desconocido»)
 _FIELDS = [f.name for f in dataclasses.fields(Track)][1:]  # todos menos la ruta
 
 

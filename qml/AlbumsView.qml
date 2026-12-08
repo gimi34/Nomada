@@ -14,9 +14,24 @@ Item {
         return openKey ? player.albums.info(openKey) : ({})
     }
     readonly property var win: ApplicationWindow.window
+    readonly property bool unsortedOpen: openKey === "unsorted"
+    // Perfil Podcast: temporadas en vez de álbumes
+    readonly property bool podcast: player.albums.podcast
 
-    // Si el álbum abierto desaparece (se quitaron sus canciones), volver a la cuadrícula
-    onInfoChanged: if (openKey && info.key === undefined) openKey = ""
+    // Episodios de una temporada sin terminar, y el siguiente (para «vas en…»)
+    function pending(key) {
+        player.episodes.revision
+        return player.albums.tracks(key).filter(t => !player.episodes.listened(t.path))
+    }
+
+    // «Sin clasificar» al final de la cuadrícula, si el perfil lo muestra
+    Binding { target: player.albums; property: "showUnsorted"; value: appSettings.showUnsorted }
+    // Temporadas (Podcast): por carpeta o por lo que dice el nombre del archivo
+    Binding { target: player.albums; property: "seasonsBy"; value: appSettings.seasonsBy }
+
+    // Si el álbum abierto desaparece (se quitaron sus canciones o se cambió de perfil), volver a la
+    // cuadrícula. Después, no dentro del cambio: `info` depende de `openKey` (bucle de bindings).
+    onInfoChanged: if (openKey && info.key === undefined) Qt.callLater(() => { if (view.info.key === undefined) view.openKey = "" })
 
     // ------------------------------------------------------------ cuadrícula
     GridView {
@@ -53,7 +68,7 @@ Item {
             MouseArea {
                 anchors.fill: parent
                 onClicked: view.openKey = card.model.key
-                onDoubleClicked: player.playAlbum(card.model.key)
+                onDoubleClicked: view.podcast ? player.continueAlbum(card.model.key) : player.playAlbum(card.model.key)
             }
 
             Column {
@@ -84,7 +99,8 @@ Item {
                         text: card.playingThis && player.playing ? "" : ""
                         font.family: iconFont
                         font.pixelSize: 16
-                        onClicked: card.playingThis ? player.togglePlay() : player.playAlbum(card.model.key)
+                        onClicked: card.playingThis ? player.togglePlay()
+                                 : view.podcast ? player.continueAlbum(card.model.key) : player.playAlbum(card.model.key)
                     }
                 }
                 Label {
@@ -96,7 +112,18 @@ Item {
                 }
                 Label {
                     width: parent.width
-                    text: card.model.artist + (card.model.year ? "  ·  " + card.model.year : "")
+                    text: {
+                        if (view.podcast) {
+                            const left = view.pending(card.model.key)
+                            return Util.join([Util.episodes(card.model.count),
+                                              left.length === 0 ? "Escuchada"
+                                              : left.length === card.model.count ? "Sin empezar"
+                                              : "Vas en " + (left[0].trackNo > 0 ? "el EP." + left[0].trackNo
+                                                                                 : "«" + left[0].title + "»")])
+                        }
+                        return card.model.key === "unsorted" ? Util.songs(card.model.count) + " sin álbum"
+                             : Util.join([card.model.artist, card.model.year])
+                    }
                     elide: Text.ElideRight
                     opacity: 0.6
                     font.pixelSize: 12
@@ -110,8 +137,11 @@ Item {
         visible: player.playlist.count === 0 && view.openKey === ""
         logo: true
         glyph: ""
-        text: "Todavía no hay álbumes"
-        detail: "Las canciones se agrupan por la etiqueta de álbum o, si no la tienen, por carpeta."
+        text: view.podcast ? "Todavía no hay temporadas" : "Todavía no hay álbumes"
+        detail: view.podcast
+            ? (appSettings.seasonsBy === "folder" ? "Cada carpeta con episodios es una temporada."
+               : "Los episodios se agrupan por su subcarpeta o por lo que diga su nombre («T3», «Temporada 3»).")
+            : "Las canciones se agrupan por su etiqueta de álbum. Las que no la tienen quedan en «Sin clasificar»."
         actionText: "Agregar carpeta…"
         onAction: view.addFolderRequested()
     }
@@ -120,8 +150,10 @@ Item {
         anchors.centerIn: parent
         visible: player.playlist.count > 0 && grid.count === 0 && view.openKey === ""
         glyph: ""
-        text: "No hay álbumes que coincidan con «" + albumSearch.filterText + "»"
-        detail: "Se busca en el nombre del álbum, el artista y los títulos de sus canciones."
+        text: (view.podcast ? "No hay temporadas" : "No hay álbumes") + " que coincidan con «"
+            + albumSearch.filterText + "»"
+        detail: view.podcast ? "Se busca en el nombre de la temporada y en los títulos de sus episodios."
+            : "Se busca en el nombre del álbum, el artista y los títulos de sus canciones."
     }
 
     // --------------------------------------------------------------- detalle
@@ -133,7 +165,7 @@ Item {
         IconButton {
             Layout.leftMargin: 14
             glyph: ""
-            tip: "Volver a álbumes"
+            tip: view.podcast ? "Volver a temporadas" : "Volver a álbumes"
             onClicked: view.openKey = ""
         }
 
@@ -158,7 +190,12 @@ Item {
             ColumnLayout {
                 Layout.fillWidth: true
                 spacing: 4
-                Label { text: "ÁLBUM"; opacity: 0.5; font.pixelSize: 11; font.bold: true }
+                Label {
+                    text: view.podcast ? (view.unsortedOpen ? "EPISODIOS" : "TEMPORADA") : view.unsortedOpen ? "LISTA" : "ÁLBUM"
+                    opacity: 0.5
+                    font.pixelSize: 11
+                    font.bold: true
+                }
                 Label {
                     Layout.fillWidth: true
                     text: view.info.title ?? ""
@@ -170,23 +207,42 @@ Item {
                 }
                 Label {
                     Layout.fillWidth: true
-                    text: [view.info.artist, view.info.year,
-                           Util.songs(view.info.count ?? 0), Util.minutes(view.info.duration ?? 0)]
-                          .filter(s => s).join("  ·  ")
+                    text: Util.join([view.info.artist, view.info.year,
+                                     (view.podcast ? Util.episodes : Util.songs)(view.info.count ?? 0),
+                                     Util.minutes(view.info.duration ?? 0)])
                     opacity: 0.7
                     elide: Text.ElideRight
+                }
+                Label {
+                    Layout.fillWidth: true
+                    visible: view.unsortedOpen
+                    text: view.podcast
+                        ? "Episodios sin subcarpeta ni temporada en el nombre. Usa «Mover a temporada…» en su menú, "
+                          + "o asígnalos todos a la vez."
+                        : "Canciones sin etiqueta de álbum. Sin título, se muestran con el nombre del archivo."
+                    opacity: 0.55
+                    font.pixelSize: 12
+                    wrapMode: Text.WordWrap
                 }
                 RowLayout {
                     Layout.topMargin: 10
                     spacing: 8
                     Button {
-                        text: "Reproducir"
+                        // Temporada: el primer episodio sin terminar, donde se quedó
+                        text: view.podcast ? "Continuar" : "Reproducir"
                         highlighted: true
-                        onClicked: player.playAlbum(view.openKey)
+                        onClicked: view.podcast ? player.continueAlbum(view.openKey) : player.playAlbum(view.openKey)
                     }
                     Button {
-                        text: "Aleatorio"
-                        onClicked: player.shuffleAlbum(view.openKey)
+                        text: view.podcast ? "Desde el primero" : "Aleatorio"
+                        onClicked: view.podcast ? player.playAlbum(view.openKey) : player.shuffleAlbum(view.openKey)
+                    }
+                    Button {
+                        visible: view.podcast
+                        text: view.unsortedOpen ? "Asignar todos a temporada…" : "Mover todos a temporada…"
+                        onClicked: view.win.openSeasonDialog(player.albums.tracks(view.openKey).map(t => t.path),
+                                                             Util.episodes(view.info.count ?? 0) + " de «"
+                                                             + (view.info.title ?? "") + "»")
                     }
                 }
             }
@@ -214,6 +270,18 @@ Item {
                 playlistRow: modelData.index
                 showCover: false
                 current: modelData.index === player.currentIndex
+                // Episodios: por dónde va cada uno
+                progress: {
+                    if (!view.podcast)
+                        return 0
+                    player.episodes.revision
+                    return current && player.duration > 0 ? player.position / player.duration
+                                                           : player.episodes.progress(modelData.path)
+                }
+                listened: {
+                    player.episodes.revision
+                    return view.podcast && player.episodes.listened(modelData.path)
+                }
                 onActivated: player.playAlbumFrom(view.openKey, modelData.index)
             }
         }

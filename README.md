@@ -4,7 +4,7 @@ Nómada es un reproductor de música de escritorio hecho con Python, PySide6 y Q
 
 ## Características
 
-- **Biblioteca**: vista de canciones y vista de álbumes (agrupados por carpeta y etiquetas).
+- **Biblioteca**: vista de canciones y vista de álbumes (agrupados por su etiqueta de álbum). Las canciones sin esa etiqueta no forman álbumes inventados (ni por carpeta ni «Desconocido»): van a «Sin clasificar», al final de Álbumes, con el nombre del archivo como título si no tienen otro. Si ninguna canción forma un álbum, la pestaña no se muestra.
 - **Buscador**: filtra canciones o álbumes mientras escribes, sin importar mayúsculas ni acentos ("cancion" encuentra "Canción").
 - **Carátulas**: muestra las portadas incluidas dentro de los archivos de audio. En las vistas Canciones y Letra, la portada de lo que suena aparece difuminada de fondo.
 - **Letras**: lee archivos `.lrc` junto a la canción o letras incluidas en el archivo. Si están sincronizadas, la línea actual se resalta mientras suena. Haz clic en la portada del panel de reproducción para ver la letra ahí mismo, y en la miniatura para volver a la portada.
@@ -18,11 +18,14 @@ Nómada es un reproductor de música de escritorio hecho con Python, PySide6 y Q
 - **Arrastrar y soltar**: suelta archivos o carpetas sobre la ventana para agregarlos.
 - **"Abrir con…"**: acepta archivos pasados por línea de comandos.
 - **Memoria**: guarda al momento la lista, la pista actual, el volumen y los modos de reproducción, así que no se pierde nada aunque la aplicación se cierre de golpe. Opcionalmente (Configuración → Sonido) sigue en el segundo donde se quedó y empieza a sonar sola al abrir.
-- **Configuración**: página propia con cuatro pestañas:
+- **Perfiles**: «Normal» para música y «Podcast» para programas y grabaciones, cada uno con su biblioteca y sus ajustes. Se cambia sin reiniciar desde el menú lateral (`Ctrl + Shift + P`) o Configuración → Perfiles, donde también se eligen las secciones que muestra cada perfil (Álbumes, Letra, Visualizador, Estadísticas). Se pueden crear perfiles propios (de tipo Música o Podcast, con las carpetas actuales u otra), duplicarlos, renombrarlos, eliminarlos, exportarlos e importarlos como JSON (solo nombre, tipo y ajustes: ni rutas ni listas) y restaurar sus valores. Normal y Podcast se pueden renombrar y restaurar, pero no eliminar. También se elige con qué perfil empieza Nómada (por defecto, el último usado).
+- **Podcast**: lista de episodios con su ubicación, progreso y marca de «Escuchado»; cada episodio sigue donde se quedó; velocidad de 0,75x a 2x sin cambiar el tono de la voz; botones para retroceder 15 s y avanzar 30 s. **Temporadas** sin necesitar etiquetas: por defecto, cada carpeta con episodios es una temporada. Como opción (Configuración › Perfiles › Agrupar por), la temporada sale de lo que dice el nombre («T3», «S03E05», «Temporada 3») o de la subcarpeta, y los que no la dicen quedan en «Sin temporada». En los dos modos, «EP.27» ordena los episodios y «Mover a temporada…» asigna una a mano (Nómada lo recuerda sin tocar el archivo). Cada temporada tiene «Continuar», que sigue por el primer episodio sin terminar.
+- **Configuración**: página propia con cinco pestañas:
   - **Personalización**: tema de la aplicación, visualizador y botón para abrir el mini reproductor.
   - **Sonido**: dispositivo de salida (audífonos, bocinas, monitor… o el predeterminado de Windows), ecualizador de 24 bandas, crossfade, volumen igualado (ReplayGain o análisis propio), balance, temporizador de apagado, medidor de intensidad de los canales y calidad del audio que suena.
   - **Biblioteca**: carpetas de música que Nómada revisa al abrirse.
   - **Letras**: tamaño, alineación y posición de la letra, con vista previa.
+  - **Perfiles**: cambiar, crear, duplicar, renombrar, exportar, importar, restaurar y eliminar perfiles; el perfil al abrir y las secciones que muestra cada uno.
 - **Pantalla de carga**: al abrir muestra el logo mientras lee la biblioteca, y se cierra sola en cuanto aparece la ventana.
 - **Temas**: siete temas oscuros (Naranja y negro, Midnight, Forest, Sunset, Arctic, Burgundy y Monochrome) "Sistema", que sigue el modo claro u oscuro y el color de acento de Windows, y "Dinámico", que toma el color de la portada que suena.
 
@@ -154,6 +157,7 @@ Para abrirlo sin ventana de consola, usa `pythonw main.py`.
 | `Ctrl + 3` | Letra |
 | `Ctrl + 4` | Estadísticas |
 | `Ctrl + P` | Playlists |
+| `Ctrl + Shift + P` | Cambiar de perfil |
 | `Ctrl + Q` | Abrir / cerrar la cola |
 | `Ctrl + I` | Información de la pista |
 | `Ctrl + M` | Abrir / cerrar el mini reproductor |
@@ -195,7 +199,7 @@ Con el entorno instalado (ver arriba) y [Inno Setup 6](https://jrsoftware.org/is
 main.py            Punto de entrada: pantalla de carga, icono y carga de la interfaz QML
 player.py          Lógica de reproducción, cola, modos y persistencia
 playlist.py        Modelo de la lista de canciones
-albums.py          Modelo de álbumes
+albums.py          Modelo de álbumes y lista «Sin clasificar»
 search.py          Filtro del buscador (sin mayúsculas ni acentos)
 metadata.py        Lectura de etiquetas, carátulas, letras e información técnica (mutagen)
 covers.py          Proveedor de carátulas para QML (image://cover/…)
@@ -216,7 +220,11 @@ up_next.py         Cola de reproducción («A continuación»)
 stats.py           Estadísticas de escucha (SQLite)
 dynamic_color.py   Color del tema «Dinámico» a partir de la portada
 media_controls.py  Teclas multimedia y panel de medios de Windows
-settings.py        Preferencias de la aplicación (tema, sonido, letras)
+settings.py        Preferencias de la aplicación (tema, sonido, letras, secciones y velocidad)
+profiles.py        Perfiles: dónde guarda cada uno sus ajustes, cambio sin reiniciar, gestión, importar/exportar y paso de los datos antiguos a «Normal»
+episodes.py        Progreso de los episodios (perfil Podcast): posición y «escuchado»
+seasons.py         Temporadas de los podcasts: por carpeta (por defecto), por nombre o asignadas a mano
+tempo.py           Cambio de velocidad sin cambiar el tono (WSOLA), en el hilo de audio
 bench.py           Mide el rendimiento (arranque, buscador, álbumes, medidor) con tu biblioteca
 test_library.py    Pruebas de biblioteca, cola, playlists, favoritas, estadísticas y cachés
 test_audio.py      Pruebas de audio (ReplayGain, crossfade, medidor de volumen)
@@ -224,6 +232,10 @@ Nomada.iss         Script del instalador (Inno Setup)
 qml/               Interfaz de usuario
 qml/images/        Icono, símbolo y pantalla de carga (recortados de iconos/iconos.jpg)
 qml/AppLogo.qml    Símbolo de Nómada; en temas claros, con su cuadro oscuro
+qml/ProfileLocationDialog.qml  Primera vez que se usa un perfil: con qué carpetas
+qml/ProfileLocationPicker.qml  Elegir las carpetas de un perfil (las actuales u otra)
+qml/ProfileManager.qml  Diálogos para crear, duplicar, renombrar, exportar, importar, restaurar y eliminar perfiles
+qml/SeasonDialog.qml   «Mover a temporada…» (perfil Podcast)
 iconos/            Hoja de iconos original y nomada.ico (instalador y accesos directos)
 ```
 
@@ -233,6 +245,17 @@ Las preferencias y la lista se guardan con `QSettings`. En Windows quedan en el 
 `HKEY_CURRENT_USER\Software\Nomada\Nomada`, no en la carpeta del programa. Lo comparten la
 versión instalada, la portable y la del código fuente.
 
+Cada perfil guarda lo suyo en el grupo `profiles\<id>`: biblioteca (carpetas, lista, cola y
+canción en curso), tema, ecualizador, balance, ajustes de reproducción (y la velocidad, en los de
+tipo Podcast), visualizador, letra y las secciones que muestra.
+El volumen, el dispositivo de salida y la opción de estadísticas son comunes. La primera vez
+que se abre una versión con perfiles, los ajustes que ya había se copian al perfil «Normal»
+(los originales se quedan donde estaban, por si se vuelve a una versión anterior).
+Los perfiles propios usan ids `p-xxxxxxxx`; `profiles\order` guarda el orden y
+`profiles\default` el perfil al abrir (vacío = el último usado). Un perfil exportado es un JSON
+con `format: "nomada-perfil"`, su nombre, su tipo y sus ajustes; al importarlo se descarta
+cualquier clave o valor desconocido.
+
 El resto va en `%APPDATA%\Nomada\Nomada`:
 
 | Archivo | Qué guarda |
@@ -241,3 +264,5 @@ El resto va en `%APPDATA%\Nomada\Nomada`:
 | `portadas-playlists\` | Las imágenes elegidas para las playlists |
 | `etiquetas.json` | Caché de etiquetas y del volumen analizado (se puede borrar: se vuelve a crear) |
 | `estadisticas.sqlite` | Las estadísticas de escucha |
+| `episodios.json` | Por dónde va cada episodio y cuáles ya se escucharon (perfiles de tipo Podcast) |
+| `temporadas.json` | Temporadas asignadas a mano con «Mover a temporada…» |

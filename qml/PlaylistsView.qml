@@ -239,7 +239,7 @@ Item {
                 width: ListView.view.width
                 number: index + 1
                 title: modelData.title
-                artist: modelData.album ? modelData.artist + "  ·  " + modelData.album : modelData.artist
+                artist: Util.join([modelData.artist, modelData.album])
                 duration: modelData.duration
                 cover: modelData.cover
                 path: modelData.path

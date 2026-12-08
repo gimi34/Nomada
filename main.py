@@ -12,6 +12,7 @@ from PySide6.QtWidgets import QApplication, QSplashScreen
 from covers import CoverProvider
 from media_controls import MediaControls
 from player import Player
+from profiles import Profiles, apply_default as apply_default_profile, migrate as migrate_profiles
 from search import SearchFilterModel
 from settings import AppSettings
 
@@ -38,11 +39,15 @@ def main():
     families = QFontDatabase.families()
     icon_font = "Segoe Fluent Icons" if "Segoe Fluent Icons" in families else "Segoe MDL2 Assets"
 
+    migrate_profiles()  # antes de leer cualquier ajuste: lo de antes de los perfiles pasa a Normal
+    apply_default_profile()  # el perfil predeterminado, si se eligió uno
     settings = AppSettings()  # aplica el tema antes de crear la interfaz
     covers = CoverProvider()
     player = Player(covers)
     settings.changed.connect(player.applyGain)  # ReplayGain al momento
+    settings.changed.connect(player.applySpeed)  # velocidad (perfiles de tipo Podcast)
     app.aboutToQuit.connect(player.save)
+    profiles = Profiles(settings, player)
     media_controls = MediaControls(player)  # teclas multimedia y panel de Windows
 
     # Archivos pasados por línea de comandos (p. ej. "Abrir con...")
@@ -54,6 +59,7 @@ def main():
     engine.addImageProvider("cover", covers)
     engine.rootContext().setContextProperty("player", player)
     engine.rootContext().setContextProperty("appSettings", settings)
+    engine.rootContext().setContextProperty("profiles", profiles)
     song_search = SearchFilterModel(player.playlist)
     album_search = SearchFilterModel(player.albums)
     engine.rootContext().setContextProperty("songSearch", song_search)

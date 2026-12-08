@@ -9,7 +9,9 @@ import math
 import threading
 
 import numpy as np
-from PySide6.QtCore import QObject, QSettings, QTimer, Property, Signal, Slot
+from PySide6.QtCore import QObject, QTimer, Property, Signal, Slot
+
+from profiles import profile_settings
 
 # 24 bandas de 20 Hz a 20 kHz, separadas por igual en escala logarítmica, con 1 kHz exacto
 FREQUENCIES = tuple(1000 * 10 ** ((k - 13) * 3 / 23) for k in range(24))
@@ -164,14 +166,7 @@ class Equalizer(QObject):
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        s = QSettings()
-        self._enabled = s.value("eq/enabled", False, type=bool)
-        self._preamp = _snap(s.value("eq/preamp", 0.0, type=float))
-        try:
-            gains = [_snap(g) for g in json.loads(s.value("eq/gains", "[]", type=str))]
-        except (ValueError, TypeError):
-            gains = []
-        self._gains = gains if len(gains) == len(FREQUENCIES) else [0.0] * len(FREQUENCIES)
+        self._read()
         self.filter = EqualizerFilter()
         self.filter.configure(self._enabled, self._preamp, self._gains)
 
@@ -182,6 +177,24 @@ class Equalizer(QObject):
         self._save_timer = QTimer(self, singleShot=True, interval=500)
         self._save_timer.timeout.connect(self.save)
 
+    def _read(self):
+        s = profile_settings()
+        self._enabled = s.value("eq/enabled", False, type=bool)
+        self._preamp = _snap(s.value("eq/preamp", 0.0, type=float))
+        try:
+            gains = [_snap(g) for g in json.loads(s.value("eq/gains", "[]", type=str))]
+        except (ValueError, TypeError):
+            gains = []
+        self._gains = gains if len(gains) == len(FREQUENCIES) else [0.0] * len(FREQUENCIES)
+
+    def reload(self):
+        """Otro perfil: su ecualización (lo pendiente de guardar ya se guardó en el anterior)."""
+        self._save_timer.stop()
+        self._apply_timer.stop()
+        self._read()
+        self.filter.configure(self._enabled, self._preamp, self._gains)
+        self.changed.emit()
+
     def _touch(self):
         self.changed.emit()
         if not self._apply_timer.isActive():
@@ -190,7 +203,7 @@ class Equalizer(QObject):
 
     @Slot()
     def save(self):
-        s = QSettings()
+        s = profile_settings()
         s.setValue("eq/enabled", self._enabled)
         s.setValue("eq/preamp", self._preamp)
         s.setValue("eq/gains", json.dumps(self._gains))

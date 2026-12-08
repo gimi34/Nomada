@@ -1,4 +1,4 @@
-"""Autoprueba de ReplayGain, del crossfade y de la mezcla al ritmo. Uso: .venv/Scripts/python.exe test_audio.py"""
+"""Autoprueba de ReplayGain, del crossfade, de la mezcla al ritmo y del cambio de velocidad. Uso: .venv/Scripts/python.exe test_audio.py"""
 from types import SimpleNamespace
 
 import numpy as np
@@ -7,6 +7,7 @@ from audio_engine import _AudioWorker
 from equalizer import EqualizerFilter
 from levels import LevelMeter
 from metadata import replaygain
+from tempo import Tempo
 
 # ---------------------------------------------------------------- ReplayGain
 vorbis = SimpleNamespace(tags={"REPLAYGAIN_TRACK_GAIN": ["-7.50 dB"], "replaygain_track_peak": ["0.5"]})
@@ -176,5 +177,70 @@ db = levels[:, band].mean() * spectrum.RANGE_DB + spectrum.TOP_DB - spectrum.RAN
 assert abs(db - (-20.0)) < 1.5, db                                       # 0 dB = seno a escala completa
 far = (spectrum.CENTERS < 250) | (spectrum.CENTERS > 4000)
 assert levels[:, far].max() == 0                                         # lejos del tono, nada
+
+# ------------------------------------------------------------------ velocidad
+R = 48000
+sine = np.repeat((0.5 * np.sin(2 * np.pi * 220 * np.arange(3 * R) / R)).astype(np.float32)[:, None], 2, 1)
+for speed in (0.75, 1.5, 2.0):
+    tp = Tempo()
+    tp.speed = speed
+    y = np.concatenate([tp.process(sine[i:i + 1024], R) for i in range(0, len(sine), 1024)])
+    assert abs(len(sine) / len(y) - speed) < 0.05 * speed, (speed, len(y))            # dura 1/velocidad
+    f = np.argmax(np.abs(np.fft.rfft(y[:, 0] * np.hanning(len(y))))) * R / len(y)
+    assert abs(f - 220) < 2, (speed, f)                                                # el tono no cambia
+    assert np.abs(np.diff(y[2000:-2000, 0])).max() < 0.02, speed                       # sin chasquidos
+tp.reset()
+assert len(tp.process(sine[:100], R)) == 0  # tras buscar empieza de cero: aún no hay una ventana entera
+
+# --------------------------------------------- salida de audio que deja de sonar
+import audio_engine  # noqa: E402
+from PySide6.QtMultimedia import QtAudio  # noqa: E402
+
+
+class _FakeSink:
+    """QAudioSink de mentira: `accepted` solo avanza si se le escribe y está viva."""
+    def __init__(self):
+        self.accepted, self.state_, self.error_ = 0, QtAudio.State.ActiveState, QtAudio.Error.NoError
+
+    def state(self): return self.state_
+    def error(self): return self.error_
+    def processedUSecs(self): return self.accepted
+
+
+clock = [100.0]
+audio_engine.time.monotonic = lambda: clock[0]
+watcher = _AudioWorker(EqualizerFilter())
+lost = []
+watcher.sinkLost.connect(lost.append)
+watcher._sink, watcher._priming, watcher._paused = _FakeSink(), False, False
+watcher._progress = (-1, clock[0])
+watcher._pending = bytearray(b"x" * 64)    # hay audio esperando…
+for _ in range(10):                         # …y la salida lo acepta: viva
+    watcher._sink.accepted += 10_000
+    clock[0] += 0.5
+    watcher._watch()
+assert lost == []
+watcher._pending.clear()                    # sin audio que entregar no es culpa de la salida
+clock[0] += 5
+watcher._watch()
+assert lost == []
+watcher._pending += b"x" * 64               # colgada: hay audio y no lo acepta
+watcher._watch()
+clock[0] += audio_engine.STALL_S + 0.1
+watcher._watch()
+assert len(lost) == 1 and watcher._lost and not watcher._pending
+watcher._watch()
+assert len(lost) == 1                       # un solo aviso hasta que se reabra
+watcher._lost, watcher._progress = False, (-1, clock[0])
+watcher._sink.state_, watcher._sink.error_ = QtAudio.State.StoppedState, QtAudio.Error.IOError
+watcher._watch()
+assert len(lost) == 2 and "IOError" in lost[1]  # Windows invalidó la salida: aviso al momento
+watcher._lost, watcher._paused = False, True
+watcher._sink.state_ = QtAudio.State.SuspendedState
+watcher._sink.error_ = QtAudio.Error.NoError
+clock[0] += 60
+watcher._watch()
+assert len(lost) == 2                       # en pausa nunca
+watcher._sink = None                        # sin salida real: que __del__ no intente cerrarla
 
 print("ok")

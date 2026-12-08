@@ -6,6 +6,11 @@ Item {
     id: view
     signal addFolderRequested()
     signal songChosen()  // elegida con el buscador escrito: Main lo limpia
+    readonly property bool podcast: profiles.activeType === "podcast"
+
+    function folderOf(path) {
+        return path.replace(/[\\/][^\\/]*$/, "")
+    }
 
     ListView {
         id: list
@@ -21,7 +26,22 @@ Item {
             width: list.width
             number: model.row + 1
             title: model.title
-            artist: model.artist
+            // Episodio: el programa (si la etiqueta lo dice) y la carpeta donde está el archivo
+            artist: view.podcast ? (model.artist ? model.artist + "  ·  " : "") + view.folderOf(model.path)
+                                 : model.artist
+            subtitleElide: view.podcast ? Text.ElideMiddle : Text.ElideRight
+            progress: {
+                if (!view.podcast)
+                    return 0
+                if (current)  // el que suena: al momento, sin esperar a que se guarde
+                    return player.duration > 0 ? player.position / player.duration : 0
+                player.episodes.revision
+                return player.episodes.progress(model.path)
+            }
+            listened: {
+                player.episodes.revision
+                return view.podcast && player.episodes.listened(model.path)
+            }
             duration: model.duration
             cover: model.cover
             path: model.path
@@ -37,7 +57,7 @@ Item {
         anchors.centerIn: parent
         visible: player.playlist.count === 0
         logo: true
-        text: "Arrastra canciones o carpetas aquí"
+        text: view.podcast ? "Arrastra episodios o carpetas aquí" : "Arrastra canciones o carpetas aquí"
         actionText: "Agregar carpeta…"
         onAction: view.addFolderRequested()
     }
@@ -46,7 +66,7 @@ Item {
         anchors.centerIn: parent
         visible: player.playlist.count > 0 && list.count === 0
         glyph:""
-        text: "No hay canciones que coincidan con «" + songSearch.filterText + "»"
+        text: "No hay " + (view.podcast ? "episodios" : "canciones") + " que coincidan con «" + songSearch.filterText + "»"
         detail: "Prueba con otra palabra: se busca en el título, el artista y el álbum."
     }
 

@@ -8,9 +8,10 @@ import time
 
 import numpy as np
 from PySide6.QtCore import QCoreApplication, QObject, QThread, QTimer, Qt, Signal, Slot
-from PySide6.QtMultimedia import QAudioBufferOutput, QAudioDevice, QAudioFormat, QAudioSink, QMediaPlayer
+from PySide6.QtMultimedia import QAudioBufferOutput, QAudioDevice, QAudioFormat, QAudioSink, QMediaPlayer, QtAudio
 
 from equalizer import EqualizerFilter
+from tempo import Tempo
 
 CHANNELS = 2
 SINK_BUFFER_US = 200_000    # búfer del dispositivo
@@ -18,6 +19,8 @@ PRIME_S = 0.15              # audio acumulado antes de arrancar (margen contra c
 SEEK_TOLERANCE_US = 1_000_000
 MAX_STALE_BLOCKS = 8        # tras buscar, bloques viejos que se descartan como mucho
 MIX_BRIDGE_S = 0.4          # audio que debe haber en el búfer mientras carga la canción que entra (hasta ~200 ms)
+STALL_S = 1.5               # sonando, tanto tiempo sin que la salida acepte audio = la salida murió
+_DEAD = (QtAudio.Error.OpenError, QtAudio.Error.IOError, QtAudio.Error.FatalError)
 
 
 def _float_format(rate: int) -> QAudioFormat:
@@ -95,6 +98,9 @@ class _AudioWorker(QObject):
     """Vive en el hilo de audio: filtra cada bloque y lo escribe en el QAudioSink."""
 
     mixSwitched = Signal(int)  # ms desde donde debe seguir la canción que entra
+    # La salida dejó de sonar (p. ej. los audífonos Bluetooth se desconectaron un instante: Windows invalida
+    # la salida abierta aunque el dispositivo «sea el mismo»). El reproductor la vuelve a abrir.
+    sinkLost = Signal(str)
 
     def __init__(self, eq_filter: EqualizerFilter, *taps):
         super().__init__()
@@ -120,6 +126,9 @@ class _AudioWorker(QObject):
         self._splice_us = None  # la siguiente canción sigue sonando desde aquí (fin de la intro)
         self._last_us = 0
         self._mix = None        # mezcla al ritmo (`_Mix`), en vez del crossfade
+        self._tempo = Tempo()   # otra velocidad sin cambiar el tono (perfiles de tipo Podcast)
+        self._lost = False      # ya se avisó de que la salida murió (hasta que se vuelva a abrir)
+        self._progress = (-1, 0.0)  # (audio aceptado por la salida en µs, cuándo cambió por última vez)
         self.latency = 0.0  # segundos entre lo que entrega QMediaPlayer y lo que se oye
 
     # ---------------------------------------------------------------- sink
@@ -136,6 +145,7 @@ class _AudioWorker(QObject):
         self._frame_bytes = fmt.bytesPerFrame()
         self._pending.clear()
         self._intro = self._splice_us = self._mix = None
+        self._tempo.reset()
         self._sink = QAudioSink(device, fmt, self)
         self._sink.setBufferSize(fmt.bytesForDuration(SINK_BUFFER_US))
         self._sink.setVolume(self._volume)
@@ -155,6 +165,8 @@ class _AudioWorker(QObject):
 
     def _start(self):
         self._io = self._sink.start()
+        self._lost = False
+        self._progress = (-1, time.monotonic())
         if self._paused:
             self._sink.suspend()
         self._priming = True
@@ -251,6 +263,10 @@ class _AudioWorker(QObject):
             self._write(rest)
 
     def _write(self, samples):
+        if self._tempo.speed != 1.0:
+            samples = self._tempo.process(samples, self._rate)
+            if not len(samples):
+                return
         out = self._filter.process(samples)
         sounds_at = None
         for tap in self._taps:
@@ -279,7 +295,26 @@ class _AudioWorker(QObject):
         if not self._pending and not self._paused and self._sink.bytesFree() >= self._sink.bufferSize():
             self._priming = True  # se quedó sin audio: volver a acumular antes de seguir
         self.latency = self._buffered_s()
-        self._tick(not self._paused and not self._priming)
+        self._watch()
+        self._tick(not self._paused and not self._priming and not self._lost)
+
+    def _watch(self):
+        """¿Sigue viva la salida? Se consulta (la señal stateChanged no llega a Python en PySide 6.12)."""
+        if self._lost or self._sink is None:
+            return
+        state, error = self._sink.state(), self._sink.error()
+        dead = state == QtAudio.State.StoppedState and error in _DEAD
+        now, accepted = time.monotonic(), self._sink.processedUSecs()
+        # Colgada = hay audio esperando y no lo acepta. Si lo que falta es audio que entre (al reanudar,
+        # al cargar), la salida no tiene la culpa.
+        if self._paused or self._priming or not self._pending or accepted != self._progress[0]:
+            self._progress = (accepted, now)
+        elif now - self._progress[1] > STALL_S:
+            dead = True  # sin error a la vista, pero no acepta nada: la salida está colgada
+        if dead:
+            self._lost = True
+            self._pending.clear()  # al reabrir se sigue con el audio que llegue: no acumular
+            self.sinkLost.emit(f"{state.name}, {error.name}")
 
     @Slot(object)
     def flush(self, expect_us):
@@ -288,6 +323,7 @@ class _AudioWorker(QObject):
         self._filter.reset()
         self._expect_us, self._stale = expect_us, 0
         self._intro = self._splice_us = self._mix = None
+        self._tempo.reset()
         if self._sink is not None:
             self._sink.stop()
             self._start()
@@ -316,6 +352,7 @@ class _AudioWorker(QObject):
     @Slot(bool)
     def set_paused(self, paused: bool):
         self._paused = paused
+        self._progress = (-1, time.monotonic())  # el tiempo en pausa no cuenta como cuelgue
         if self._sink is not None:
             if paused:
                 self._sink.suspend()
@@ -323,6 +360,12 @@ class _AudioWorker(QObject):
             else:
                 self._sink.resume()
                 self._drain()
+
+    @Slot(float)
+    def set_speed(self, speed: float):
+        if speed != self._tempo.speed:
+            self._tempo.speed = speed
+            self._tempo.reset()
 
     @Slot(float)
     def set_volume(self, volume: float):
@@ -337,6 +380,7 @@ class AudioEngine(QObject):
     volumeChanged = Signal()
     deviceChanged = Signal()
     mixSwitched = Signal(int)  # la mezcla al ritmo va por la mitad: toca cargar la siguiente en ese ms
+    sinkLost = Signal(str)     # la salida murió (ver _AudioWorker.sinkLost): hay que volver a abrirla
     # Hacia el hilo de audio (en cola)
     _open = Signal(object, int)
     _push = Signal(object, object)
@@ -346,6 +390,7 @@ class AudioEngine(QObject):
     _cancel_mix = Signal()
     _paused = Signal(bool)
     _volume_out = Signal(float)
+    _speed = Signal(float)
     _close = Signal()
 
     def __init__(self, media: QMediaPlayer, eq_filter: EqualizerFilter, taps: tuple = (), parent=None):
@@ -369,8 +414,10 @@ class AudioEngine(QObject):
         self._arm_mix.connect(self._worker.arm_mix)
         self._cancel_mix.connect(self._worker.cancel_mix)
         self._worker.mixSwitched.connect(self.mixSwitched)
+        self._worker.sinkLost.connect(self.sinkLost)
         self._paused.connect(self._worker.set_paused)
         self._volume_out.connect(self._worker.set_volume)
+        self._speed.connect(self._worker.set_speed)
         self._close.connect(self._worker.close, Qt.ConnectionType.BlockingQueuedConnection)
         self._thread.start(QThread.Priority.TimeCriticalPriority)
 
@@ -432,6 +479,13 @@ class AudioEngine(QObject):
     def set_gains(self, left: float, right: float):
         """Ganancia lineal de cada canal, desde el siguiente bloque que entregue QMediaPlayer."""
         self._gains = np.array([left, right], np.float32)
+
+    def set_speed(self, speed: float):
+        """Velocidad de reproducción sin cambiar el tono: QMediaPlayer entrega más (o menos) audio
+        por segundo y el hilo de audio lo ajusta al tiempo real."""
+        if speed != self._media.playbackRate():
+            self._media.setPlaybackRate(speed)
+            self._speed.emit(speed)
 
     def _send_volume(self):
         self._volume_out.emit(0.0 if self._muted else self._volume)

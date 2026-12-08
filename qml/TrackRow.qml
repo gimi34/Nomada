@@ -19,6 +19,10 @@ Item {
     property bool removable: false
     property string removeText: "Quitar de la lista"
     property bool movable: false     // «Subir» / «Bajar» en el menú (playlists)
+    // Episodios (perfil Podcast): cuánto se escuchó (0 a 1; 0 = no se muestra) y si ya se terminó
+    property real progress: 0
+    property bool listened: false
+    property int subtitleElide: Text.ElideRight  // la ubicación del episodio se recorta por el medio
     signal activated()
     signal removeRequested()
     signal moveRequested(int delta)
@@ -95,13 +99,37 @@ Item {
             }
             Label {
                 Layout.fillWidth: true
+                visible: row.artist !== ""  // sin artista, el título queda centrado
                 text: row.artist
-                elide: Text.ElideRight
+                elide: row.subtitleElide
                 opacity: 0.6
                 font.pixelSize: 12
             }
+            // Por dónde va el episodio
+            Rectangle {
+                Layout.preferredWidth: 160
+                Layout.topMargin: 3
+                visible: row.progress > 0 && !row.listened
+                implicitHeight: 3
+                radius: 1.5
+                color: row.win ? Qt.rgba(row.win.palette.windowText.r, row.win.palette.windowText.g,
+                                         row.win.palette.windowText.b, 0.15) : "gray"
+                Accessible.name: "Escuchado el " + Math.round(row.progress * 100) + " %"
+                Rectangle {
+                    width: parent.width * Math.min(1, row.progress)
+                    height: parent.height
+                    radius: parent.radius
+                    color: row.accent
+                }
+            }
         }
 
+        Label {
+            visible: row.listened
+            text: "Escuchado"
+            color: row.accent
+            font.pixelSize: 12
+        }
         Label {
             text: Util.fmt(row.duration)
             opacity: 0.6

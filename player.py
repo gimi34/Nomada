@@ -12,6 +12,8 @@ from automix import LEAD_MS as MIX_LEAD_MS, MIN_DURATION_MS as MIX_MIN_MS, AutoM
 from covers import CoverProvider
 from crossfade import Crossfade
 from dynamic_color import CoverAccent
+from episodes import Episodes
+from seasons import Seasons
 from equalizer import Equalizer
 from favorites import Favorites
 from levels import LevelMeter
@@ -21,6 +23,7 @@ from metadata import read_audio_info, read_lyrics, read_track
 from loudness import LoudnessScanner
 from tag_cache import TagCache
 from playlist import PlaylistModel
+from profiles import PODCAST_TYPE, active_type, profile_settings
 from playlists import FAVORITES_KEY, PREFIX as PLAYLIST_PREFIX, Playlists
 from settings import FLAGS, OPTIONS
 from sleep_timer import SleepTimer
@@ -28,6 +31,8 @@ from stats import ListeningStats
 from up_next import UpNext
 
 REPEAT_OFF, REPEAT_ALL, REPEAT_ONE = 0, 1, 2
+EPISODE_SAVE_MS = 5000  # cada cuánto se guarda por dónde va un episodio mientras suena
+SINK_RETRY_MS = 500     # tras perder la salida de audio, espera antes de reabrirla
 CROSSFADE_LEAD_MS = 3000  # se empieza a decodificar la siguiente este tiempo antes del fundido
 
 
@@ -60,6 +65,12 @@ class Player(QObject):
         self._library = Library(self._model.paths, self)
         self._cover_accent = CoverAccent(self._track, self)
         self._stats = ListeningStats(parent=self)
+        self._episodes = Episodes(parent=self)
+        self._seasons = Seasons(parent=self)
+        self._albums.use_seasons(self._seasons, lambda: self._library.folders)
+        self._podcast = False     # perfil de tipo Podcast: posición por episodio, velocidad, sin crossfade
+        self._episode_saved = 0   # posición guardada por última vez del episodio actual
+        self._episode_done = False  # terminó: ya quedó como escuchado, no guardar su posición
         self._tags = TagCache()  # etiquetas y volumen analizado, por archivo
         self._loudness = LoudnessScanner(self._model, self._tags, self)
         self._media = QMediaPlayer(self)
@@ -67,6 +78,7 @@ class Player(QObject):
         self._spectrum = Spectrum(self)
         self._equalizer = Equalizer(self)
         self._engine = AudioEngine(self._media, self._equalizer.filter, (self._meter, self._spectrum), self)
+        self._engine.sinkLost.connect(self._on_sink_lost)
         self._xfade = Crossfade(self._engine, self)
         self._automix = AutoMix(self._engine, self._media.position, self)
         self._automix.switched.connect(lambda: self._advance(auto=True))
@@ -101,6 +113,7 @@ class Player(QObject):
 
         self.trackChanged.connect(self._cover_accent.refresh)
         self.playingChanged.connect(lambda: self._stats.set_playing(self._get_playing()))
+        self.playingChanged.connect(lambda: self._get_playing() or self._remember_episode())  # al pausar
         app = QCoreApplication.instance()
         if app is not None:
             app.aboutToQuit.connect(self._stats.close)
@@ -233,6 +246,8 @@ class Player(QObject):
     library = Property(QObject, lambda self: self._library, constant=True)
     coverAccent = Property(QObject, lambda self: self._cover_accent, constant=True)
     stats = Property(QObject, lambda self: self._stats, constant=True)
+    episodes = Property(QObject, lambda self: self._episodes, constant=True)
+    seasons = Property(QObject, lambda self: self._seasons, constant=True)
     loudness = Property(QObject, lambda self: self._loudness, constant=True)
     currentPath = Property(str, lambda self: self._track().path if self._track() else "", notify=trackChanged)
     albumKey = Property(str, _get_album_key, notify=queueChanged)
@@ -242,14 +257,20 @@ class Player(QObject):
     lyricIndex = Property(int, _get_lyric_index, notify=lyricIndexChanged)
 
     # ------------------------------------------------------------ salida audio
-    def _apply_device(self):
-        """Usa la salida elegida; si no está conectada, la predeterminada."""
+    def _apply_device(self, force: bool = False):
+        """Usa la salida elegida; si no está conectada, la predeterminada. `force`: reabrirla aunque sea
+        la misma (la anterior murió)."""
         outputs = QMediaDevices.audioOutputs()
         device = next((d for d in outputs if _device_id(d) == self._device_pref), None)
         if device is None:
             device = QMediaDevices.defaultAudioOutput()
-        if device != self._engine.device() or not self._engine.is_open():
+        if force or device != self._engine.device() or not self._engine.is_open():
             self._engine.set_device(device)
+
+    def _on_sink_lost(self, why: str):
+        # Un momento antes de reabrir: si el dispositivo aún no volvió, no reintentar en bucle cerrado
+        print(f"[reproductor] La salida de audio dejó de sonar ({why}): se vuelve a abrir")
+        QTimer.singleShot(SINK_RETRY_MS, lambda: self._apply_device(force=True))
 
     def _on_outputs_changed(self):
         # Se conectó/desconectó un dispositivo o cambió el predeterminado de Windows
@@ -335,6 +356,8 @@ class Player(QObject):
 
     def _on_position(self, pos: int):
         self.positionChanged.emit()
+        if self._podcast and abs(pos - self._episode_saved) >= EPISODE_SAVE_MS:
+            self._remember_episode()
         self._maybe_prepare_crossfade(pos)
         if self._lyrics_synced:
             heard = pos - self._engine.latency_ms()
@@ -343,9 +366,34 @@ class Player(QObject):
                 self._lyric_index = i
                 self.lyricIndexChanged.emit()
 
+    # --------------------------------------------------------------- episodios
+    def _remember_episode(self):
+        """Perfil Podcast: guarda por dónde va el episodio actual."""
+        t = self._track()
+        # Con una búsqueda pendiente, la posición aún es la del principio: guardarla borraría la buena
+        if not self._podcast or t is None or self._episode_done or self._pending_seek:
+            return
+        self._episode_saved = self._media.position()
+        self._episodes.update(t.path, self._episode_saved, self._get_duration())
+
+    @Slot()
+    def applySpeed(self):
+        """Velocidad del perfil (solo los de tipo Podcast; los demás, siempre 1x)."""
+        speed = profile_settings().value("speed", "1", type=str) if self._podcast else "1"
+        try:
+            self._engine.set_speed(float(speed))
+        except ValueError:
+            self._engine.set_speed(1.0)
+
+    @Slot(int)
+    def skip(self, ms: int):
+        """Retroceder o avanzar `ms` dentro del episodio (botones de -15 s y +30 s)."""
+        if self._index >= 0:
+            self.seek(max(0, min(self._media.position() + ms, self._get_duration() - 1000)))
+
     # ------------------------------------------------- ganancia y crossfade
     def _gains_for(self, replaygain_db) -> tuple[float, float]:
-        use = QSettings().value("replayGain", FLAGS["replayGain"], type=bool)
+        use = profile_settings().value("replayGain", FLAGS["replayGain"], type=bool)
         g = 10 ** (replaygain_db / 20) if use and replaygain_db is not None else 1.0
         return g * min(1.0, 1 - self._balance), g * min(1.0, 1 + self._balance)
 
@@ -367,6 +415,8 @@ class Player(QObject):
         return info
 
     def _maybe_prepare_crossfade(self, pos: int):
+        if self._podcast:
+            return  # sin fundidos: cada episodio empieza donde se quedó
         end = self._media.duration()
         if (self._automix.index < 0 <= self._index and end >= MIX_MIN_MS and end - pos <= MIX_LEAD_MS
                 and self._crossfade_setting() == "auto"):
@@ -383,7 +433,7 @@ class Player(QObject):
             self._xfade.prepare(i, track.path, self._gains_for(self._audio_info_for(track)["gain"]), seconds, end)
 
     def _crossfade_setting(self) -> str:
-        return QSettings().value("crossfade", OPTIONS["crossfade"][0], type=str)
+        return profile_settings().value("crossfade", OPTIONS["crossfade"][0], type=str)
 
     def _prepare_mix(self):
         i = self._next_index(auto=True)
@@ -407,13 +457,21 @@ class Player(QObject):
     def _load(self, i: int, play: bool = True, flush: bool = True, start_ms: int = 0):
         """`flush=False` al pasar sola a la siguiente: el final de la anterior termina de sonar.
         `start_ms`: tras un crossfade, la siguiente sigue desde donde acabó su intro."""
+        self._remember_episode()  # la que deja de sonar
         self._xfade.cancel()
         self._automix.cancel()
         self._resume = None
         self._pending_seek, self._pending_play, self._pending_flush = 0, False, True
         self._index = i
         track = self._model.at(i)
-        self._media.setSource(QUrl.fromLocalFile(track.path))
+        if self._podcast and not start_ms:
+            start_ms = self._episodes.resume_at(track.path)
+        self._episode_saved, self._episode_done = start_ms, False
+        url = QUrl.fromLocalFile(track.path)
+        if start_ms and self._media.source() == url:
+            # Qt ignora la misma fuente y no avisaría al cargar: la búsqueda pendiente no llegaría
+            self._media.setSource(QUrl())
+        self._media.setSource(url)
         # Después de setSource: al cambiar tras EndOfMedia, Qt emite al momento un LoadedMedia de la anterior
         self._pending_seek, self._pending_play, self._pending_flush = start_ms, bool(start_ms and play), flush
         if flush:
@@ -428,6 +486,7 @@ class Player(QObject):
             self._media.play()
 
     def _unload(self):
+        self._remember_episode()
         self._xfade.cancel()
         self._automix.cancel()
         self._media.stop()
@@ -484,6 +543,9 @@ class Player(QObject):
 
     def _on_status(self, status):
         if status == QMediaPlayer.MediaStatus.EndOfMedia:
+            if self._podcast and self._track():
+                self._episodes.finished(self._track().path, self._get_duration())
+                self._episode_done = True
             self._advance(auto=True)
         elif status == QMediaPlayer.MediaStatus.LoadedMedia:
             if self._pending_seek:
@@ -549,6 +611,15 @@ class Player(QObject):
             return
         self._set_album_key(key)
         self._load(index if index in indices else indices[0])
+
+    @Slot(str)
+    def continueAlbum(self, key: str):
+        """Temporada (perfil Podcast): el primer episodio sin terminar, donde se quedó; si ya se
+        escucharon todos, desde el primero."""
+        indices = self._context_indices(key)
+        paths = self._model.paths()
+        pending = [i for i in indices if not self._episodes.listened(paths[i])]
+        self.playAlbumFrom(key, pending[0] if pending else -1)
 
     @Slot(str)
     def shuffleAlbum(self, key: str):
@@ -636,11 +707,18 @@ class Player(QObject):
 
     # ----------------------------------------------------------- persistencia
     def _restore(self):
-        s = QSettings()
-        self._engine.set_volume(s.value("volume", 0.8, type=float))
-        self._balance = s.value("balance", 0.0, type=float)
-        self._device_pref = s.value("audioDevice", "", type=str)
+        common = QSettings()  # volumen y salida son de todos los perfiles; lo demás, del activo
+        self._engine.set_volume(common.value("volume", 0.8, type=float))
+        self._device_pref = common.value("audioDevice", "", type=str)
         self._apply_device()
+        self._restore_profile(startup=True)
+
+    def _restore_profile(self, startup: bool):
+        """La lista y lo que sonaba en el perfil activo. Autoplay solo al abrir Nómada."""
+        s = profile_settings()
+        self._podcast = active_type() == PODCAST_TYPE
+        self._albums.set_podcast(self._podcast)  # temporadas en vez de álbumes
+        self._balance = s.value("balance", 0.0, type=float)
         self._shuffle = s.value("shuffle", False, type=bool)
         self._repeat = s.value("repeat", REPEAT_OFF, type=int)
         try:
@@ -653,21 +731,50 @@ class Player(QObject):
         self._album_key = s.value("album", "", type=str)
         index = s.value("index", -1, type=int)
         if 0 <= index < len(self._model):
-            self._load(index, play=False)
-            if s.value("resumePosition", FLAGS["resumePosition"], type=bool):
+            self._load(index, play=False)  # en Podcast, ya desde donde se quedó el episodio
+            if not self._podcast and s.value("resumePosition", FLAGS["resumePosition"], type=bool):
                 self._pending_seek = s.value("position", 0, type=int)
-            self._pending_play = s.value("autoplay", FLAGS["autoplay"], type=bool)
+            self._pending_play = startup and s.value("autoplay", FLAGS["autoplay"], type=bool)
         try:
             self._up_next.set_rows(json.loads(s.value("upNext", "[]", type=str)))
         except (ValueError, TypeError):
             pass
+        self.applySpeed()
+
+    def reload_playback(self):
+        """Se restauraron los ajustes del perfil activo: balance, aleatorio y repetir desde lo guardado."""
+        s = profile_settings()
+        self._balance = s.value("balance", 0.0, type=float)
+        self._shuffle = s.value("shuffle", False, type=bool)
+        self._repeat = s.value("repeat", REPEAT_OFF, type=int)
+        self.applyGain()
+        self.applySpeed()
+        self.modeChanged.emit()
+        self.volumeChanged.emit()
+
+    def reload_profile(self):
+        """Otro perfil (ya activo): suelta la lista del anterior y carga la suya, en pausa.
+        Lo del anterior ya se guardó con `save()`."""
+        self._save_timer.stop()
+        self._unload()
+        self._up_next.clear()
+        self._model.clear()
+        self._restore_profile(startup=False)
+        self.applyGain()  # balance y ReplayGain del perfil nuevo
+        self.modeChanged.emit()
+        self.volumeChanged.emit()
+        self.queueChanged.emit()
+        self._library.reload()
 
     @Slot()
     def save(self):
-        s = QSettings()
-        s.setValue("volume", self._engine.volume())
+        self._remember_episode()
+        self._episodes.save()
+        common = QSettings()
+        common.setValue("volume", self._engine.volume())
+        common.setValue("audioDevice", self._device_pref)
+        s = profile_settings()
         s.setValue("balance", self._balance)
-        s.setValue("audioDevice", self._device_pref)
         s.setValue("shuffle", self._shuffle)
         s.setValue("repeat", self._repeat)
         s.setValue("playlist", json.dumps(self._model.paths()))

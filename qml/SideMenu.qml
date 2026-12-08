@@ -15,6 +15,7 @@ Drawer {
     signal queueRequested()
     signal miniRequested()
     signal visualizerRequested()
+    signal profileChosen(string id)
 
     width: 280
     edge: Qt.LeftEdge
@@ -22,6 +23,13 @@ Drawer {
     function pick(action) {
         close()
         action()
+    }
+
+    // Ctrl+Shift+P: abre el menú con la lista de perfiles desplegada
+    function openProfiles() {
+        open()
+        profileBox.forceActiveFocus()
+        profileBox.popup.open()
     }
 
     component Separator: Rectangle {
@@ -67,18 +75,45 @@ Drawer {
             }
         }
 
+        Section { text: "PERFIL" }
+        ComboBox {
+            id: profileBox
+            Layout.fillWidth: true
+            Layout.leftMargin: 16
+            Layout.rightMargin: 16
+            Layout.bottomMargin: 8
+            model: profiles.items
+            textRole: "name"
+            valueRole: "id"
+            currentIndex: indexOfValue(profiles.active)
+            Accessible.name: "Perfil (Ctrl+Shift+P)"
+            ToolTip.text: "Cambiar de perfil (Ctrl+Shift+P)"
+            ToolTip.visible: hovered && !popup.visible
+            ToolTip.delay: 600
+            onActivated: (index) => {
+                const id = valueAt(index)
+                // El cambio puede cancelarse (diálogo de ubicación): siempre muestra el activo
+                currentIndex = Qt.binding(() => indexOfValue(profiles.active))
+                menu.pick(() => menu.profileChosen(id))
+            }
+        }
+
         Section { text: "BIBLIOTECA" }
         Repeater {
             // `view`: número de vista en Main.qml (0 Canciones, 1 Álbumes, 2 Letra, 3 Playlists)
             model: [
-                { glyph: "\uEC4F", text: "Canciones", key: "Ctrl+1", view: 0 },
-                { glyph: "\uE93C", text: "Álbumes",   key: "Ctrl+2", view: 1 },
+                { glyph: "\uEC4F", text: profiles.activeType === "podcast" ? "Episodios" : "Canciones",
+                  key: "Ctrl+1", view: 0 },
+                { glyph: "\uE93C", text: profiles.activeType === "podcast" ? "Temporadas" : "Álbumes",
+                  key: "Ctrl+2", view: 1 },
                 { glyph: "\uE720", text: "Letra",     key: "Ctrl+3", view: 2 },
                 { glyph: "\uE90B", text: "Playlists", key: "Ctrl+P", view: 3 },
             ]
             MenuRow {
                 required property var modelData
                 Layout.fillWidth: true
+                // Sin las secciones que el perfil oculta
+                visible: ApplicationWindow.window ? ApplicationWindow.window.viewShown(modelData.view) : true
                 glyph: modelData.glyph
                 text: modelData.text
                 shortcut: modelData.key
@@ -95,6 +130,7 @@ Drawer {
         MenuRow {
             Layout.fillWidth: true
             glyph: "\uE9D2"
+            visible: appSettings.showStats
             text: "Estadísticas"
             shortcut: "Ctrl+4"
             selected: menu.currentView === 4
