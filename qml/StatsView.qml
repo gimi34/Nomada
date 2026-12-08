@@ -230,7 +230,7 @@ Item {
                                         ? Math.max(3, bar.height * bar.modelData.minutes / chartCard.peak) : 0
                                     anchors.bottom: parent.bottom
                                     anchors.horizontalCenter: parent.horizontalCenter
-                                    width: Math.min(parent.width, 28)
+                                    width: Math.min(parent.width, 65)
                                     height: h
                                     radius: Math.min(4, width / 2)
                                     color: view.accent

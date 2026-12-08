@@ -4,7 +4,7 @@ from PySide6.QtGui import QGuiApplication
 # nombre -> (valor por defecto, valores permitidos)
 OPTIONS = {
     "theme": ("orange", ("orange", "midnight", "forest", "sunset", "arctic", "burgundy", "monochrome",
-                         "dynamic", "system")),
+                         "dynamic", "system","Purple Haze")),
     "lyricsSize": ("large", ("small", "medium", "large", "xlarge")),
     "lyricsAlign": ("center", ("left", "center", "right")),
     "lyricsAnchor": ("center", ("top", "center", "bottom")),
