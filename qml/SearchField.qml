@@ -15,7 +15,7 @@ TextField {
         anchors.verticalCenter: parent.verticalCenter
         text: ""
         font.family: iconFont
-        opacity: 0.6
+        opacity: 0.7
     }
 
     IconButton {

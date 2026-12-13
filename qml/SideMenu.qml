@@ -11,9 +11,11 @@ Drawer {
     signal addFolderRequested()
     signal settingsRequested()
     signal statsRequested()
+    signal historyRequested()
     signal favoritesRequested()
     signal queueRequested()
     signal miniRequested()
+    signal fullScreenRequested()
     signal visualizerRequested()
     signal profileChosen(string id)
 
@@ -42,12 +44,14 @@ Drawer {
         color: ApplicationWindow.window ? ApplicationWindow.window.hoverColor : "gray"
     }
 
+    // Más cerca de sus filas que del grupo de arriba, para que cada grupo se lea junto
     component Section: Label {
         Layout.leftMargin: 24
-        Layout.bottomMargin: 2
+        Layout.topMargin: 12
+        Layout.bottomMargin: 4
         opacity: 0.5
-        font.pixelSize: 11
-        font.bold: true
+        font.pixelSize: 12
+        font.weight: Font.DemiBold
     }
 
     ColumnLayout {
@@ -56,9 +60,9 @@ Drawer {
         spacing: 2
 
         RowLayout {
-            Layout.leftMargin: 10
-            Layout.bottomMargin: 10
-            spacing: 6
+            Layout.leftMargin: 12
+            Layout.bottomMargin: 12
+            spacing: 8
             IconButton {
                 glyph: ""
                 tip: "Cerrar menú"
@@ -70,12 +74,12 @@ Drawer {
             }
             Label {
                 text: "Nómada"
-                font.pixelSize: 18
-                font.bold: true
+                font.pixelSize: 16
+                font.weight: Font.DemiBold
             }
         }
 
-        Section { text: "PERFIL" }
+        Section { text: "Perfil" }
         ComboBox {
             id: profileBox
             Layout.fillWidth: true
@@ -85,7 +89,8 @@ Drawer {
             model: profiles.items
             textRole: "name"
             valueRole: "id"
-            currentIndex: indexOfValue(profiles.active)
+            // Con `count` se recalcula al llegar la lista: al abrir, indexOfValue() aún daba -1 (en blanco)
+            currentIndex: { count; return indexOfValue(profiles.active) }
             Accessible.name: "Perfil (Ctrl+Shift+P)"
             ToolTip.text: "Cambiar de perfil (Ctrl+Shift+P)"
             ToolTip.visible: hovered && !popup.visible
@@ -93,12 +98,12 @@ Drawer {
             onActivated: (index) => {
                 const id = valueAt(index)
                 // El cambio puede cancelarse (diálogo de ubicación): siempre muestra el activo
-                currentIndex = Qt.binding(() => indexOfValue(profiles.active))
+                currentIndex = Qt.binding(() => { count; return indexOfValue(profiles.active) })
                 menu.pick(() => menu.profileChosen(id))
             }
         }
 
-        Section { text: "BIBLIOTECA" }
+        Section { text: "Biblioteca" }
         Repeater {
             // `view`: número de vista en Main.qml (0 Canciones, 1 Álbumes, 2 Letra, 3 Playlists)
             model: [
@@ -138,6 +143,15 @@ Drawer {
         }
         MenuRow {
             Layout.fillWidth: true
+            glyph: ""
+            visible: appSettings.showStats
+            text: "Historial"
+            shortcut: "Ctrl+H"
+            selected: menu.currentView === 6
+            onClicked: menu.pick(menu.historyRequested)
+        }
+        MenuRow {
+            Layout.fillWidth: true
             glyph: ""
             text: "Cola de reproducción"
             shortcut: "Ctrl+Q"
@@ -145,7 +159,7 @@ Drawer {
         }
 
         Separator {}
-        Section { text: "LISTA" }
+        Section { text: "Lista" }
         MenuRow {
             Layout.fillWidth: true
             glyph: ""
@@ -169,6 +183,13 @@ Drawer {
             text: "Mini reproductor"
             shortcut: "Ctrl+M"
             onClicked: menu.pick(menu.miniRequested)
+        }
+        MenuRow {
+            Layout.fillWidth: true
+            glyph: ""
+            text: "Pantalla completa"
+            shortcut: "F11"
+            onClicked: menu.pick(menu.fullScreenRequested)
         }
         MenuRow {
             Layout.fillWidth: true

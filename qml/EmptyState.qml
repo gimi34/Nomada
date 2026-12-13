@@ -34,7 +34,7 @@ ColumnLayout {
         text: empty.text
         horizontalAlignment: Text.AlignHCenter
         wrapMode: Text.WordWrap
-        opacity: 0.75
+        opacity: 0.7
     }
     Label {
         Layout.fillWidth: true
@@ -47,7 +47,7 @@ ColumnLayout {
     }
     Button {
         Layout.alignment: Qt.AlignHCenter
-        Layout.topMargin: 6
+        Layout.topMargin: 8
         visible: empty.actionText.length > 0
         text: empty.actionText
         highlighted: true

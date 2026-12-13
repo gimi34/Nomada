@@ -68,6 +68,16 @@ class PlaylistModel(QAbstractListModel):
         self.endInsertRows()
         self.countChanged.emit()
 
+    def replace(self, changes: dict[int, Track]):
+        """Etiquetas nuevas de algunas filas (p. ej. editadas en Navidrome). Avisa con countChanged para
+        que álbumes y búsquedas se rehagan, aunque el número no cambie."""
+        if not changes:
+            return
+        for i, track in changes.items():
+            self._tracks[i] = track
+        self.dataChanged.emit(self.index(min(changes)), self.index(max(changes)))
+        self.countChanged.emit()
+
     def remove(self, i: int):
         self.beginRemoveRows(QModelIndex(), i, i)
         del self._tracks[i]

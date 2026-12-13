@@ -11,23 +11,18 @@ Item {
     property int decodeSize: 128
     property bool asynchronous: true
 
-    readonly property color accent: ApplicationWindow.window ? ApplicationWindow.window.accent : "#ff7a1a"
-
     Rectangle {
         anchors.fill: parent
         radius: art.radius
         visible: img.status !== Image.Ready
-        gradient: Gradient {
-            GradientStop { position: 0; color: Qt.lighter(art.accent, 1.15) }
-            GradientStop { position: 1; color: Qt.darker(art.accent, 2.4) }
-        }
+        color: ApplicationWindow.window ? ApplicationWindow.window.palette.button : "#2a2a2e"
         Text {
             anchors.centerIn: parent
             text: ""
             font.family: iconFont
             font.pixelSize: art.glyphSize
-            color: "white"
-            opacity: 0.85
+            color: ApplicationWindow.window ? ApplicationWindow.window.palette.windowText : "white"
+            opacity: 0.5
         }
     }
     Image {

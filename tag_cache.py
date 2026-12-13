@@ -11,9 +11,9 @@ import stat
 
 from PySide6.QtCore import QStandardPaths
 
-from metadata import Track, read_track
+from metadata import Track, is_remote, read_track
 
-VERSION = 2  # súbelo si cambia lo que read_track extrae: invalida toda la caché (2: sin «Artista desconocido»)
+VERSION = 3  # súbelo si cambia lo que read_track extrae: invalida toda la caché (2: sin «Artista desconocido», 3: género)
 _FIELDS = [f.name for f in dataclasses.fields(Track)][1:]  # todos menos la ruta
 
 
@@ -23,7 +23,7 @@ class TagCache:
             folder = QStandardPaths.writableLocation(QStandardPaths.StandardLocation.AppDataLocation)
         self._file = os.path.join(folder, "etiquetas.json")
         self._old: dict[str, list] = {}
-        self._new: dict[str, list] = {}  # solo las rutas leídas en esta sesión: las borradas se van solas
+        self._new: dict[str, list] = {}  # las leídas en esta sesión y las de `retain`: las borradas se van solas
         self._old_gains: dict[str, list] = {}
         self._gains: dict[str, list] = {}  # ruta -> [fecha, tamaño, ganancia dB o None si no se pudo]
         try:
@@ -58,6 +58,20 @@ class TagCache:
         elif gain:
             self._dirty = True  # el archivo cambió: hay que volver a analizarlo
         return track
+
+    def missing(self, paths) -> int:
+        """Cuántas de esas rutas no están en la caché (leerlas abre cada archivo). Sin tocar el disco."""
+        return sum(1 for path in paths if path not in self._new and path not in self._old and not is_remote(path))
+
+    def retain(self, paths):
+        """Conserva sin leerlas las entradas de esas rutas (las listas de los otros perfiles): si no,
+        al guardar saldrían de la caché y cambiar de perfil volvería a abrir todos sus archivos.
+        Siguen valiendo solo mientras el archivo no cambie: eso se comprueba al leerlas."""
+        for path in paths:
+            if path not in self._new and path in self._old:
+                self._new[path] = self._old[path]
+            if path not in self._gains and path in self._old_gains:
+                self._gains[path] = self._old_gains[path]
 
     # ------------------------------------------------------------ volumen
     def gains(self) -> dict[str, list]:

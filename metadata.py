@@ -13,6 +13,13 @@ AUDIO_EXTENSIONS = {
     ".aac", ".wav", ".wma", ".aiff", ".aif",
 }
 
+# Canciones de un servidor Navidrome (`navidrome.py`): su «ruta» es navidrome:<álbum>/<canción>
+REMOTE_PREFIX = "navidrome:"
+
+
+def is_remote(path: str) -> bool:
+    return path.startswith(REMOTE_PREFIX)
+
 
 @dataclass(frozen=True)
 class Track:
@@ -26,6 +33,7 @@ class Track:
     disc_no: int
     duration: int  # milisegundos
     has_cover: bool
+    genre: str = ""  # tal cual la etiqueta («Rock; Pop»): `genres()` lo separa
 
 
 def _first(tags, key: str) -> str:
@@ -44,11 +52,13 @@ def _number(text: str) -> int:
 
 # Para WAV/AIFF mutagen no ofrece modo "easy": se leen los marcos ID3 directamente.
 _ID3_FRAMES = {"title": "TIT2", "artist": "TPE1", "album": "TALB", "albumartist": "TPE2",
-               "date": "TDRC", "tracknumber": "TRCK", "discnumber": "TPOS"}
+               "date": "TDRC", "tracknumber": "TRCK", "discnumber": "TPOS", "genre": "TCON"}
 
 
 def _id3_text(tags, frame_id: str) -> str:
     frame = tags.get(frame_id)
+    if frame_id == "TCON" and frame is not None:  # «(17)» -> «Rock»
+        return "; ".join(g.strip() for g in frame.genres if g.strip())
     return str(frame.text[0]).strip() if frame is not None and frame.text else ""
 
 
@@ -79,11 +89,23 @@ def read_track(path: str) -> Track:
         # Reusar el archivo ya abierto; los envoltorios "Easy" (MP3/MP4) ocultan la carátula
         has_cover=(read_cover(path) if audio is None or type(audio).__name__.startswith("Easy")
                    else _cover_from(audio)) is not None,
+        genre=tags.get("genre", ""),
     )
+
+
+_GENRE_SPLIT = re.compile(r"\s*[;,/|]\s*")
+
+
+def genres(track: Track) -> set[str]:
+    """Géneros de la canción, en minúsculas («Rock; Pop» -> {"rock", "pop"})."""
+    return {g.casefold() for g in _GENRE_SPLIT.split(track.genre) if g}
 
 
 def read_cover(path: str) -> bytes | None:
     """Devuelve los bytes de la carátula embebida, o None."""
+    if is_remote(path):
+        from navidrome import read_cover as remote_cover
+        return remote_cover(path)
     try:
         audio = MutagenFile(path)
     except Exception:
@@ -181,7 +203,9 @@ def _embedded_lyrics(path: str) -> tuple[str | None, Lyrics]:
 
 def read_lyrics(path: str) -> tuple[Lyrics, bool]:
     """Busca un .lrc junto al archivo y, si no hay, la letra incrustada.
-    Devuelve (líneas, sincronizada)."""
+    Devuelve (líneas, sincronizada). Las de Navidrome se piden al servidor (`navidrome.fetch_lyrics`)."""
+    if is_remote(path):
+        return [], False
     lrc = Path(path).with_suffix(".lrc")
     text = _read_text_file(lrc) if lrc.is_file() else None
     if text is None:
@@ -261,6 +285,9 @@ def _duration(ms: int) -> str:
 def read_audio_info(track: Track) -> dict:
     """Datos técnicos de la canción, listos para mostrar."""
     path = track.path
+    if is_remote(path):
+        from navidrome import audio_info
+        return audio_info(track)
     try:
         audio = MutagenFile(path)
     except Exception:
@@ -280,7 +307,14 @@ def read_audio_info(track: Track) -> dict:
         bitrate = int(size * 8 * 1000 / track.duration)
     mode = getattr(info, "bitrate_mode", None)
     mode = {1: "CBR", 2: "VBR", 3: "ABR"}.get(int(mode), "") if mode is not None else ""
+    gain = replaygain(audio) if audio is not None else None
+    return audio_info_dict(track, fmt, codec, sample_rate, bits, channels, bitrate, mode, size, gain,
+                           os.path.normpath(path), os.path.dirname(os.path.abspath(path)))
 
+
+def audio_info_dict(track: Track, fmt: str, codec: str, sample_rate: int, bits: int, channels: int, bitrate: int,
+                    mode: str, size: int, gain: float | None, location: str, folder: str) -> dict:
+    """Lo que muestra «Información» y la etiqueta de calidad (`folder` = "": sin botón para abrirla)."""
     lossless = fmt in _LOSSLESS
     hires = lossless and (bits > 16 or sample_rate > 48000)
     tag = "HI-RES" if hires else "LOSSLESS" if lossless else ""
@@ -297,7 +331,6 @@ def read_audio_info(track: Track) -> dict:
 
     quality = " · ".join(p for p in (f"{bits} bit" if bits else "", _khz(sample_rate) if sample_rate else "") if p)
     channel_text = {1: "Mono", 2: "Estéreo"}.get(channels, f"{channels} canales" if channels else "")
-    gain = replaygain(audio) if audio is not None else None
     rows = [
         ("Título", track.title),
         ("Artista", track.artist),
@@ -313,12 +346,12 @@ def read_audio_info(track: Track) -> dict:
         ("ReplayGain", f"{gain:+.1f} dB".replace(".", ",") if gain is not None else ""),
         ("Duración", _duration(track.duration) if track.duration else ""),
         ("Tamaño", (f"{size / 1_048_576:.1f} MB" if size >= 1_048_576 else f"{size / 1024:.0f} KB") if size else ""),
-        ("Ubicación", os.path.normpath(path)),
+        ("Ubicación", location),
     ]
     return {
         "badge": badge,
         "tag": tag,
-        "folder": os.path.dirname(os.path.abspath(path)),
+        "folder": folder,
         "gain": gain,
         "rows": [{"label": k, "value": v} for k, v in rows if v],
     }

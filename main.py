@@ -15,6 +15,7 @@ from player import Player
 from profiles import Profiles, apply_default as apply_default_profile, migrate as migrate_profiles
 from search import SearchFilterModel
 from settings import AppSettings
+from tray import Tray
 
 QML_DIR = Path(__file__).parent / "qml"
 
@@ -49,6 +50,11 @@ def main():
     app.aboutToQuit.connect(player.save)
     profiles = Profiles(settings, player)
     media_controls = MediaControls(player)  # teclas multimedia y panel de Windows
+    tray = Tray(player, str(QML_DIR / "images" / "app-icon.png"))  # icono junto al reloj
+    app.aboutToQuit.connect(tray.hide)
+    # Con el icono, cerrar la ventana puede dejar a Nómada en la bandeja: se sale con Qt.quit() (Main.qml)
+    # o con «Salir» en el menú del icono
+    app.setQuitOnLastWindowClosed(not tray.available)
 
     # Archivos pasados por línea de comandos (p. ej. "Abrir con...")
     files = [os.path.abspath(a) for a in sys.argv[1:] if os.path.exists(a)]
@@ -60,6 +66,7 @@ def main():
     engine.rootContext().setContextProperty("player", player)
     engine.rootContext().setContextProperty("appSettings", settings)
     engine.rootContext().setContextProperty("profiles", profiles)
+    engine.rootContext().setContextProperty("tray", tray)
     song_search = SearchFilterModel(player.playlist)
     album_search = SearchFilterModel(player.albums)
     engine.rootContext().setContextProperty("songSearch", song_search)

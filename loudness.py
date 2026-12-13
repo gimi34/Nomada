@@ -18,6 +18,7 @@ from PySide6.QtCore import QEventLoop, QObject, QRunnable, QThreadPool, QTimer, 
 from PySide6.QtMultimedia import QAudioDecoder
 
 from audio_engine import CHANNELS, _float_format
+from metadata import is_remote
 
 RATE = 48000             # se decodifica a 48 kHz, la frecuencia de referencia de BS.1770
 REFERENCE_LUFS = -18.0   # ReplayGain 2.0
@@ -274,6 +275,10 @@ class LoudnessScanner(QObject):
         gains = self._tags.gains()
         return sum(p in gains for p in self._model.paths())
 
+    def _total(self) -> int:
+        """Las de Navidrome no se analizan: traen el ReplayGain del servidor (si lo tienen)."""
+        return sum(not is_remote(p) for p in self._model.paths())
+
     running = Property(bool, lambda self: self._running, notify=changed)
     analyzed = Property(int, _analyzed, notify=changed)
-    total = Property(int, lambda self: len(self._model), notify=changed)
+    total = Property(int, _total, notify=changed)

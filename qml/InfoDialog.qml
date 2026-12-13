@@ -43,15 +43,15 @@ Dialog {
 
     ColumnLayout {
         anchors.fill: parent
-        spacing: 14
+        spacing: 12
 
         RowLayout {
-            spacing: 14
+            spacing: 12
             CoverArt {
                 Layout.preferredWidth: 72
                 Layout.preferredHeight: 72
                 source: player.coverSource
-                radius: 6
+                radius: 8
                 glyphSize: 26
                 decodeSize: 144
             }
@@ -61,8 +61,8 @@ Dialog {
                 Label {
                     Layout.fillWidth: true
                     text: player.title
-                    font.pixelSize: 17
-                    font.bold: true
+                    font.pixelSize: 16
+                    font.weight: Font.DemiBold
                     elide: Text.ElideRight
                 }
                 QualityBadge { interactive: false }
@@ -81,7 +81,7 @@ Dialog {
                     required property int index
                     required property var modelData
                     text: modelData.label
-                    opacity: 0.6
+                    opacity: 0.7
                     Layout.alignment: Qt.AlignTop
                     Layout.row: index
                     Layout.column: 0

@@ -91,7 +91,7 @@ Item {
             width: parent.width
             spacing: 8
 
-            Label { text: "Nombre"; font.bold: true }
+            Label { text: "Nombre"; font.weight: Font.DemiBold }
             TextField {
                 id: nameField
                 Layout.fillWidth: true
@@ -104,7 +104,7 @@ Item {
                 text: "Ya hay un perfil con ese nombre."
             }
 
-            Label { Layout.topMargin: 6; text: "Tipo"; font.bold: true }
+            Label { Layout.topMargin: 8; text: "Tipo"; font.weight: Font.DemiBold }
             RowLayout {
                 visible: editor.mode === "new"
                 spacing: 16
@@ -130,12 +130,12 @@ Item {
                        : editor.mode === "import"
                        ? " Del archivo se toman el nombre, el tipo y los ajustes."
                        : " Empieza con los ajustes de su tipo; luego podrás cambiarlos.")
-                opacity: 0.6
+                opacity: 0.7
                 font.pixelSize: 12
                 wrapMode: Text.WordWrap
             }
 
-            Label { Layout.topMargin: 6; text: "¿Dónde están sus archivos?"; font.bold: true }
+            Label { Layout.topMargin: 8; text: "¿Dónde están sus archivos?"; font.weight: Font.DemiBold }
             ProfileLocationPicker {
                 id: picker
                 Layout.fillWidth: true
@@ -243,7 +243,7 @@ Item {
             wrapMode: Text.WordWrap
             text: confirm.action === "remove"
                 ? "Se borran sus ajustes, su lista de " + (confirm.info.type === "podcast" ? "episodios" : "canciones")
-                  + " y su cola. Los archivos no se borran, y las playlists, las favoritas y las estadísticas, "
+                  + ", su cola, sus playlists y sus estadísticas. Los archivos no se borran, y las favoritas, "
                   + "que son comunes, se conservan."
                   + (confirm.info.id === profiles.active ? "\n\nAhora está en uso: se cambiará a «Normal»." : "")
                 : (confirm.info.builtin

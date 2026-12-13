@@ -38,9 +38,9 @@ Item {
 
     Rectangle {
         anchors.fill: parent
-        anchors.leftMargin: 10
-        anchors.rightMargin: 10
-        radius: 6
+        anchors.leftMargin: 12
+        anchors.rightMargin: 12
+        radius: 8
         color: row.current ? Qt.rgba(row.accent.r, row.accent.g, row.accent.b, 0.16)
              : row.active && row.win ? row.win.hoverColor : "transparent"
     }
@@ -55,8 +55,8 @@ Item {
 
     RowLayout {
         anchors.fill: parent
-        anchors.leftMargin: 18
-        anchors.rightMargin: 18
+        anchors.leftMargin: 20
+        anchors.rightMargin: 20
         spacing: 12
 
         Item {
@@ -95,20 +95,19 @@ Item {
                 Layout.fillWidth: true
                 text: row.title
                 elide: Text.ElideRight
-                font.bold: row.current
             }
             Label {
                 Layout.fillWidth: true
                 visible: row.artist !== ""  // sin artista, el título queda centrado
                 text: row.artist
                 elide: row.subtitleElide
-                opacity: 0.6
+                opacity: 0.7
                 font.pixelSize: 12
             }
             // Por dónde va el episodio
             Rectangle {
                 Layout.preferredWidth: 160
-                Layout.topMargin: 3
+                Layout.topMargin: 4
                 visible: row.progress > 0 && !row.listened
                 implicitHeight: 3
                 radius: 1.5
@@ -127,13 +126,14 @@ Item {
         Label {
             visible: row.listened
             text: "Escuchado"
-            color: row.accent
+            opacity: 0.5  // estado, no acento: en una lista de episodios se repetiría en muchas filas
             font.pixelSize: 12
         }
         Label {
             text: Util.fmt(row.duration)
-            opacity: 0.6
+            opacity: 0.7
             font.pixelSize: 12
+            font.features: { "tnum": 1 }
         }
 
         IconButton {

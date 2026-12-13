@@ -9,7 +9,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QFileSystemWatcher, QObject, QRunnable, QThreadPool, QTimer, Property, Signal, Slot
 
-from metadata import AUDIO_EXTENSIONS, read_track
+from metadata import AUDIO_EXTENSIONS, is_remote, read_track
 from profiles import profile_settings
 
 RESCAN_DELAY_MS = 2000  # tras un cambio en disco: esperar a que termine de copiarse
@@ -115,7 +115,7 @@ class Library(QObject):
     def start(self):
         """Al abrir: la primera vez adopta las carpetas de la música que ya había en la lista."""
         if self._folders is None:
-            self._folders = top_folders(self._known_paths())
+            self._folders = top_folders([p for p in self._known_paths() if not is_remote(p)])
             self._save()
         self.rescan()
 
@@ -154,7 +154,7 @@ class Library(QObject):
             return
         self._scanning = True
         self.scanningChanged.emit()
-        known = {path_key(p) for p in self._known_paths()}
+        known = {path_key(p) for p in self._known_paths() if not is_remote(p)}  # las de Navidrome no son archivos
         QThreadPool.globalInstance().start(_ScanJob(self._generation, list(self._folders), known, self._done))
 
     def _on_done(self, generation, tracks, missing, dirs):

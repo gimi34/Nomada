@@ -5,10 +5,11 @@ principio de la siguiente canción (la "intro"); el hilo de audio la mezcla con 
 la actual y, al terminar esta, la siguiente se carga desde donde acaba la intro.
 """
 import numpy as np
-from PySide6.QtCore import QObject, QUrl
+from PySide6.QtCore import QObject
 from PySide6.QtMultimedia import QAudioDecoder
 
 from audio_engine import CHANNELS, AudioEngine, _float_format
+from navidrome import media_url
 
 
 class Crossfade(QObject):
@@ -32,7 +33,7 @@ class Crossfade(QObject):
         self._frames = 0
         self._need = seconds * self._engine.rate()
         self._decoder.setAudioFormat(_float_format(self._engine.rate()))
-        self._decoder.setSource(QUrl.fromLocalFile(path))
+        self._decoder.setSource(media_url(path))  # también el stream de Navidrome
         self._decoder.start()
 
     def cancel(self):

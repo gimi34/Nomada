@@ -14,17 +14,23 @@ Item {
     readonly property var win: ApplicationWindow.window
     readonly property color accent: win ? win.accent : "orange"
 
-    implicitHeight: 42
+    implicitHeight: 36
     opacity: enabled ? 1 : 0.4
 
-    HoverHandler { id: hover; cursorShape: Qt.PointingHandCursor }
-    TapHandler { onTapped: row.clicked() }
+    HoverHandler { id: hover }
+    // MouseArea y no TapHandler: se queda con el clic. Con un TapHandler el clic seguía hasta lo que
+    // hay debajo del menú (p. ej. el panel de reproducción) y lo activaba también.
+    MouseArea {
+        anchors.fill: parent
+        cursorShape: Qt.PointingHandCursor
+        onClicked: row.clicked()
+    }
 
     Rectangle {
         anchors.fill: parent
         anchors.leftMargin: 8
         anchors.rightMargin: 8
-        radius: 6
+        radius: 8
         color: row.selected ? Qt.rgba(row.accent.r, row.accent.g, row.accent.b, 0.16)
              : hover.hovered && row.win ? row.win.hoverColor : "transparent"
 
@@ -43,7 +49,7 @@ Item {
         anchors.fill: parent
         anchors.leftMargin: 24
         anchors.rightMargin: 20
-        spacing: 14
+        spacing: 12
 
         Label {
             text: row.glyph
@@ -54,13 +60,12 @@ Item {
         Label {
             Layout.fillWidth: true
             text: row.text
-            font.bold: row.selected
             elide: Text.ElideRight
         }
         Label {
             visible: row.shortcut.length > 0
             text: row.shortcut
-            opacity: 0.45
+            opacity: 0.5
             font.pixelSize: 11
         }
     }

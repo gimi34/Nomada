@@ -7,12 +7,18 @@ Nómada es un reproductor de música de escritorio hecho con Python, PySide6 y Q
 - **Biblioteca**: vista de canciones y vista de álbumes (agrupados por su etiqueta de álbum). Las canciones sin esa etiqueta no forman álbumes inventados (ni por carpeta ni «Desconocido»): van a «Sin clasificar», al final de Álbumes, con el nombre del archivo como título si no tienen otro. Si ninguna canción forma un álbum, la pestaña no se muestra.
 - **Buscador**: filtra canciones o álbumes mientras escribes, sin importar mayúsculas ni acentos ("cancion" encuentra "Canción").
 - **Carátulas**: muestra las portadas incluidas dentro de los archivos de audio. En las vistas Canciones y Letra, la portada de lo que suena aparece difuminada de fondo.
-- **Letras**: lee archivos `.lrc` junto a la canción o letras incluidas en el archivo. Si están sincronizadas, la línea actual se resalta mientras suena. Haz clic en la portada del panel de reproducción para ver la letra ahí mismo, y en la miniatura para volver a la portada.
-- **Mini reproductor**: una ventana pequeña que flota sobre las demás (`Ctrl + M`, desde el menú lateral o desde Configuración → Personalización).
+- **Letras**: lee archivos `.lrc` junto a la canción o letras incluidas en el archivo. Si están sincronizadas, la línea actual se resalta mientras suena. En la ventana normal, haz clic en la portada del panel de reproducción para ver la letra ahí mismo, y en la miniatura para volver a la portada (en pantalla completa, con el botón de letra o `Ctrl + 3`).
+- **Mini reproductor**: una ventana pequeña que flota sobre las demás (`Ctrl + M`, desde el menú lateral o desde Configuración → Personalización). Tiene portada, aleatorio, anterior, reproducir, siguiente, repetir, favorita y silenciar (con la rueda del ratón encima sube o baja el volumen), y una barra de progreso en la que se puede hacer clic o arrastrar para saltar.
+- **Pantalla completa**: el panel de reproducción en toda la pantalla, con el visualizador de fondo en la parte de abajo (`F11`, el botón de la esquina del panel o el menú lateral; `Esc` para salir). El visualizador se muestra u oculta con el botón de la esquina, y con clic derecho se cambian sus colores. Si la canción tiene letra sincronizada, aparece a la derecha de la portada (una letra sin tiempos no se muestra ahí, como si no tuviera; el botón de letra o `Ctrl + 3` la ocultan), y mientras suena los controles y el cursor se ocultan tras 3 segundos sin mover el ratón y la portada queda centrada (las dos cosas se desactivan en Configuración → Personalización).
 - **Integración con Windows**: las teclas multimedia del teclado controlan Nómada aunque la ventana no esté a la vista, y la canción aparece en el panel de medios de Windows (junto al volumen) con título, artista, carátula y barra de posición.
-- **Playlists y favoritas**: playlists con nombre e imagen propia (o un mosaico con las carátulas) y una lista de favoritas.
-- **Cola** («A continuación»): pon canciones a continuación o al final de la cola, en un panel lateral.
-- **Estadísticas**: minutos escuchados y lo más escuchado (canciones, álbumes y artistas), guardado solo en tu equipo.
+- **Navidrome**: conecta Nómada a tu servidor [Navidrome](https://www.navidrome.org/) (o cualquiera compatible con la API de Subsonic) en Configuración → Biblioteca y sus canciones entran en la lista junto a las de tus carpetas, sonando por streaming en calidad original sin descargarlas. Funcionan como las locales: álbumes, búsqueda, favoritas, playlists, cola, estadísticas, crossfade, ecualizador y visualizador; la carátula, la letra (sincronizada si el servidor la tiene) y el ReplayGain vienen del servidor. Al abrir, la lista aparece al momento y se sincroniza en segundo plano (entran las nuevas, salen las borradas). La contraseña no se guarda: solo el token de la API. Cada perfil tiene su propio servidor.
+- **Playlists y favoritas**: playlists con nombre e imagen propia (o un mosaico con las carátulas) y una lista de favoritas. Se importan y exportan como archivos M3U / M3U8 para usarlas en otros reproductores.
+- **Playlists automáticas**: «Más escuchadas», «Agregadas recientemente», «Nunca escuchadas» y «Olvidadas» (las que escuchaste varias veces y llevan más de 30 días sin sonar). Se arman solas con tus estadísticas (no en los perfiles de tipo Podcast).
+- **Cola** («A continuación»): pon canciones a continuación o al final de la cola, en un panel lateral, y guárdala como playlist.
+- **Estadísticas**: minutos escuchados y lo más escuchado (canciones, álbumes y artistas), guardado solo en tu equipo. «Tu resumen» muestra cada mes o cada año: la canción del periodo, lo más escuchado, el día con más música, cuándo escuchas más y la racha más larga.
+- **Historial**: lo que sonó, día por día y con la hora (`Ctrl + H`); doble clic para volver a ponerlo.
+- **Temporizador de apagado**: el botón de la luna en el reproductor (o Configuración → Sonido) pausa la música al cabo de 15 a 90 minutos.
+- **Bandeja del sistema**: el icono de Nómada junto al reloj muestra la ventana, pausa con clic en la rueda y tiene los controles en el clic derecho. Al cerrar la ventana Nómada sigue sonando ahí (se cambia en Configuración → Personalización); para salir, clic derecho → Salir.
 - **Información técnica**: formato, códec, calidad, tamaño y ubicación de cada pista.
 - **Modos de reproducción**: aleatorio, repetir todo y repetir una.
 - **Arrastrar y soltar**: suelta archivos o carpetas sobre la ventana para agregarlos.
@@ -21,13 +27,13 @@ Nómada es un reproductor de música de escritorio hecho con Python, PySide6 y Q
 - **Perfiles**: «Normal» para música y «Podcast» para programas y grabaciones, cada uno con su biblioteca y sus ajustes. Se cambia sin reiniciar desde el menú lateral (`Ctrl + Shift + P`) o Configuración → Perfiles, donde también se eligen las secciones que muestra cada perfil (Álbumes, Letra, Visualizador, Estadísticas). Se pueden crear perfiles propios (de tipo Música o Podcast, con las carpetas actuales u otra), duplicarlos, renombrarlos, eliminarlos, exportarlos e importarlos como JSON (solo nombre, tipo y ajustes: ni rutas ni listas) y restaurar sus valores. Normal y Podcast se pueden renombrar y restaurar, pero no eliminar. También se elige con qué perfil empieza Nómada (por defecto, el último usado).
 - **Podcast**: lista de episodios con su ubicación, progreso y marca de «Escuchado»; cada episodio sigue donde se quedó; velocidad de 0,75x a 2x sin cambiar el tono de la voz; botones para retroceder 15 s y avanzar 30 s. **Temporadas** sin necesitar etiquetas: por defecto, cada carpeta con episodios es una temporada. Como opción (Configuración › Perfiles › Agrupar por), la temporada sale de lo que dice el nombre («T3», «S03E05», «Temporada 3») o de la subcarpeta, y los que no la dicen quedan en «Sin temporada». En los dos modos, «EP.27» ordena los episodios y «Mover a temporada…» asigna una a mano (Nómada lo recuerda sin tocar el archivo). Cada temporada tiene «Continuar», que sigue por el primer episodio sin terminar.
 - **Configuración**: página propia con cinco pestañas:
-  - **Personalización**: tema de la aplicación, visualizador y botón para abrir el mini reproductor.
+  - **Personalización**: tema de la aplicación, visualizador y mini reproductor (botón para abrirlo), pantalla completa (letra junto a la portada y ocultar los controles) y bandeja del sistema (seguir en ella al cerrar).
   - **Sonido**: dispositivo de salida (audífonos, bocinas, monitor… o el predeterminado de Windows), ecualizador de 24 bandas, crossfade, volumen igualado (ReplayGain o análisis propio), balance, temporizador de apagado, medidor de intensidad de los canales y calidad del audio que suena.
   - **Biblioteca**: carpetas de música que Nómada revisa al abrirse.
   - **Letras**: tamaño, alineación y posición de la letra, con vista previa.
   - **Perfiles**: cambiar, crear, duplicar, renombrar, exportar, importar, restaurar y eliminar perfiles; el perfil al abrir y las secciones que muestra cada uno.
 - **Pantalla de carga**: al abrir muestra el logo mientras lee la biblioteca, y se cierra sola en cuanto aparece la ventana.
-- **Temas**: siete temas oscuros (Naranja y negro, Midnight, Forest, Sunset, Arctic, Burgundy y Monochrome) "Sistema", que sigue el modo claro u oscuro y el color de acento de Windows, y "Dinámico", que toma el color de la portada que suena.
+- **Temas**: 45 temas (32 oscuros y 13 claros, definidos en `qml/themes.js`); en Configuración se ven unos pocos y el resto en «Todos los temas». Además, "Sistema", que sigue el modo claro u oscuro y el color de acento de Windows, y "Dinámico", que toma de la portada que suena el tono del fondo (el que más superficie ocupa) y el acento (su color vivo); una portada en blanco y negro da un tema gris.
 
 Formatos admitidos: MP3, FLAC, OGG, OGA, Opus, M4A, MP4, AAC, WAV, WMA y AIFF.
 
@@ -156,13 +162,15 @@ Para abrirlo sin ventana de consola, usa `pythonw main.py`.
 | `Ctrl + 2` | Álbumes |
 | `Ctrl + 3` | Letra |
 | `Ctrl + 4` | Estadísticas |
+| `Ctrl + H` | Historial |
 | `Ctrl + P` | Playlists |
 | `Ctrl + Shift + P` | Cambiar de perfil |
 | `Ctrl + Q` | Abrir / cerrar la cola |
 | `Ctrl + I` | Información de la pista |
 | `Ctrl + M` | Abrir / cerrar el mini reproductor |
+| `F11` | Pantalla completa de reproducción (`Esc` para salir) |
 | `Ctrl + ,` | Abrir / cerrar Configuración |
-| `Esc` | Volver (desde Playlists, Estadísticas o Configuración) |
+| `Esc` | Volver (desde Playlists, Estadísticas, Historial o Configuración) |
 | `Ctrl + O` | Agregar archivos |
 
 Las teclas multimedia del teclado (reproducir, pausar, siguiente, anterior) funcionan aunque Nómada esté minimizado o en segundo plano.
@@ -248,7 +256,10 @@ versión instalada, la portable y la del código fuente.
 Cada perfil guarda lo suyo en el grupo `profiles\<id>`: biblioteca (carpetas, lista, cola y
 canción en curso), tema, ecualizador, balance, ajustes de reproducción (y la velocidad, en los de
 tipo Podcast), visualizador, letra y las secciones que muestra.
-El volumen, el dispositivo de salida y la opción de estadísticas son comunes. La primera vez
+Las playlists (`playlists.json`) y las estadísticas (`estadisticas.sqlite`) también son de cada
+perfil: cada playlist y cada escucha llevan el id de su perfil, y las de antes de los perfiles son
+de «Normal». Al borrar un perfil se borran también las suyas.
+El volumen, el dispositivo de salida, las favoritas y la opción de estadísticas son comunes. La primera vez
 que se abre una versión con perfiles, los ajustes que ya había se copian al perfil «Normal»
 (los originales se quedan donde estaban, por si se vuelve a una versión anterior).
 Los perfiles propios usan ids `p-xxxxxxxx`; `profiles\order` guarda el orden y
@@ -262,7 +273,7 @@ El resto va en `%APPDATA%\Nomada\Nomada`:
 | --- | --- |
 | `playlists.json` | Las playlists |
 | `portadas-playlists\` | Las imágenes elegidas para las playlists |
-| `etiquetas.json` | Caché de etiquetas y del volumen analizado (se puede borrar: se vuelve a crear) |
+| `etiquetas.json` | Caché de etiquetas y del volumen analizado, de las canciones de todos los perfiles (se puede borrar: se vuelve a crear) |
 | `estadisticas.sqlite` | Las estadísticas de escucha |
 | `episodios.json` | Por dónde va cada episodio y cuáles ya se escucharon (perfiles de tipo Podcast) |
 | `temporadas.json` | Temporadas asignadas a mano con «Mover a temporada…» |

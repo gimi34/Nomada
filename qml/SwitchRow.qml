@@ -18,7 +18,7 @@ RowLayout {
             Layout.fillWidth: true
             visible: row.hint !== ""
             text: row.hint
-            opacity: 0.55
+            opacity: 0.5
             font.pixelSize: 12
             wrapMode: Text.WordWrap
         }

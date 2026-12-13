@@ -22,7 +22,7 @@ ColumnLayout {
         Label {
             Layout.preferredWidth: 150
             text: parent.label
-            opacity: 0.6
+            opacity: 0.7
         }
         Label {
             Layout.fillWidth: true
@@ -34,7 +34,7 @@ ColumnLayout {
     // ------------------------------------------------------------ dispositivo
     SettingsCard {
         title: "Salida de audio"
-        subtitle: "Elige por qué dispositivo suena la música."
+        subtitle: "Elige por qué dispositivo suena la música"
 
         ComboBox {
             id: outputBox
@@ -90,7 +90,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                     text: "Más rápido o más lento sin cambiar el tono de la voz. También desde el botón junto a "
                         + "los controles. En los perfiles de tipo Podcast no hay fundido entre episodios."
-                    opacity: 0.55
+                    opacity: 0.5
                     font.pixelSize: 12
                     wrapMode: Text.WordWrap
                 }
@@ -118,7 +118,7 @@ ColumnLayout {
                         ? "Iguala el tempo de las dos canciones y hace coincidir sus compases, como un DJ. "
                           + "Si sus ritmos son muy distintos, hace un fundido corto que entra a compás."
                         : "El final de una canción se mezcla con el principio de la siguiente."
-                    opacity: 0.55
+                    opacity: 0.5
                     font.pixelSize: 12
                     wrapMode: Text.WordWrap
                 }
@@ -156,7 +156,7 @@ ColumnLayout {
                         : scan.pending > 0 ? scan.scanner.analyzed + " de " + scan.scanner.total + " canciones analizadas. "
                                              + "Tarda alrededor de un segundo por canción, en segundo plano."
                         : "Todas las canciones están analizadas."
-                    opacity: 0.55
+                    opacity: 0.5
                     font.pixelSize: 12
                     wrapMode: Text.WordWrap
                 }
@@ -177,7 +177,7 @@ ColumnLayout {
             Layout.fillWidth: true
             spacing: 12
             Label { text: "Balance" }
-            Label { text: "I"; opacity: 0.6 }
+            Label { text: "I"; opacity: 0.7 }
             Slider {
                 Layout.fillWidth: true
                 from: -1
@@ -188,7 +188,7 @@ ColumnLayout {
                 TapHandler { onDoubleTapped: player.balance = 0 }
                 Accessible.name: "Balance izquierda derecha"
             }
-            Label { text: "D"; opacity: 0.6 }
+            Label { text: "D"; opacity: 0.7 }
             Label {
                 Layout.preferredWidth: 70
                 text: Math.abs(player.balance) < 0.01 ? "Centro"

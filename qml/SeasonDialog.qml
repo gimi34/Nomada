@@ -26,12 +26,12 @@ Dialog {
 
     ColumnLayout {
         width: parent.width
-        spacing: 10
+        spacing: 8
 
         Label {
             Layout.fillWidth: true
             text: dialog.label
-            font.bold: true
+            font.weight: Font.DemiBold
             elide: Text.ElideRight
         }
         RowLayout {
@@ -47,7 +47,7 @@ Dialog {
         Label {
             Layout.fillWidth: true
             text: "Nómada lo recuerda; el archivo no se cambia ni se mueve. Esto manda sobre la carpeta y el nombre."
-            opacity: 0.6
+            opacity: 0.7
             font.pixelSize: 12
             wrapMode: Text.WordWrap
         }

@@ -57,7 +57,7 @@ Item {
                 x: 8; y: 8
                 width: parent.width - 16
                 height: parent.height - 16
-                radius: 5
+                radius: 4
                 color: tile.surface
                 Column {
                     x: 8
@@ -77,13 +77,12 @@ Item {
         }
         Row {
             anchors.top: preview.bottom
-            anchors.topMargin: 6
+            anchors.topMargin: 8
             spacing: 4
             Label {
                 id: nameLabel
                 text: tile.name
                 font.pixelSize: 12
-                font.bold: tile.selected
             }
             Label {
                 visible: tile.selected
@@ -132,7 +131,7 @@ Item {
             Item {
                 id: bars
                 anchors.fill: parent
-                anchors.margins: 9
+                anchors.margins: 8
                 readonly property real bandWidth: width / stile.levels.length * 0.72
                 readonly property real step: (width - bandWidth) / (stile.levels.length - 1)
 
@@ -182,13 +181,12 @@ Item {
         }
         Row {
             anchors.top: spreview.bottom
-            anchors.topMargin: 6
+            anchors.topMargin: 8
             spacing: 4
             Label {
                 id: snameLabel
                 text: stile.name
                 font.pixelSize: 12
-                font.bold: stile.selected
             }
             Label {
                 visible: stile.selected
@@ -270,13 +268,12 @@ Item {
                         Label {
                             text: modelData.glyph
                             font.family: iconFont
-                            font.pixelSize: 15
+                            font.pixelSize: 16
                             anchors.verticalCenter: parent.verticalCenter
                             color: tabButton.checked ? page.accent : page.fg
                         }
                         Label {
                             text: modelData.text
-                            font.bold: tabButton.checked
                             anchors.verticalCenter: parent.verticalCenter
                         }
                     }
@@ -293,7 +290,7 @@ Item {
             SettingsPage {
                 SettingsCard {
                     title: "Tema"
-                    subtitle: "Colores de toda la aplicación."
+                    subtitle: "Colores de toda la aplicación"
 
                     GridLayout {
                         id: themeGrid
@@ -302,8 +299,17 @@ Item {
                         columnSpacing: 12
                         rowSpacing: 12
 
+                        // Solo los destacados; si el elegido es otro, ocupa el último hueco
+                        readonly property var shown: {
+                            const keys = Themes.featured.slice()
+                            const current = appSettings.theme
+                            if (Themes.byKey(current) && keys.indexOf(current) < 0)
+                                keys[keys.length - 1] = current
+                            return keys.map(Themes.byKey)
+                        }
+
                         Repeater {
-                            model: Themes.list
+                            model: themeGrid.shown
                             ThemeTile {
                                 required property var modelData
                                 themeKey: modelData.key
@@ -316,7 +322,7 @@ Item {
                             }
                         }
                         ThemeTile {
-                            readonly property var colors: page.win.dynamicColors(page.win.dynamicAccent)
+                            readonly property var colors: page.win.dynamicColors(page.win.dynamicAccent, page.win.dynamicBase)
                             themeKey: "dynamic"
                             name: "Dinámico"
                             bg: colors.window
@@ -335,9 +341,13 @@ Item {
                             textColor: "#f3f3f3"
                         }
                     }
+                    Button {
+                        text: "Todos los temas (" + Themes.list.length + ")…"
+                        onClicked: allThemesDialog.open()
+                    }
                     Label {
                         Layout.fillWidth: true
-                        text: "«Dinámico» toma el color de la portada que está sonando. "
+                        text: "«Dinámico» toma los colores de la portada que está sonando. "
                             + "«Sistema» sigue el modo claro u oscuro y el color de acento de Windows."
                         opacity: 0.5
                         font.pixelSize: 11
@@ -347,9 +357,8 @@ Item {
 
                 SettingsCard {
                     title: "Visualizador"
-                    subtitle: "Analizador de espectro al estilo de la pantalla de un minicomponente, al pie de Canciones, "
-                            + "Álbumes y Letra; arrastra su borde de arriba para cambiar la altura. También se abre en su "
-                            + "propia ventana (Ctrl+5 o doble clic sobre él), que puedes llevar a otro monitor o poner a pantalla completa."
+                    subtitle: "Pantalla de minicomponente al pie de las vistas. Arrastra su borde para cambiar la altura; "
+                            + "con Ctrl+5 o doble clic se abre en su propia ventana."
 
                     RowLayout {
                         Layout.fillWidth: true
@@ -362,7 +371,7 @@ Item {
                             Accessible.name: "Mostrar el panel del visualizador bajo las vistas"
                         }
                     }
-                    Label { text: "Colores"; font.bold: true }
+                    Label { text: "Colores"; font.weight: Font.DemiBold }
                     GridLayout {
                         Layout.fillWidth: true
                         columns: Math.max(2, Math.min(4, Math.floor(width / 140)))
@@ -393,13 +402,53 @@ Item {
 
                 SettingsCard {
                     title: "Mini reproductor"
-                    subtitle: "Cambia a una ventana pequeña que flota sobre las demás. Arrástrala a donde quieras "
-                            + "y usa su botón de la esquina para volver al reproductor completo. Atajo: Ctrl+M."
+                    subtitle: "Cambia a una ventana pequeña que flota sobre las demás, con los controles, la "
+                            + "barra de progreso y el volumen. Arrástrala a donde quieras y usa el botón de su "
+                            + "esquina para volver al reproductor completo. Atajo: Ctrl+M."
 
                     Button {
                         text: "Abrir mini reproductor"
                         highlighted: true
                         onClicked: ApplicationWindow.window.enterMini()
+                    }
+                }
+
+                SettingsCard {
+                    title: "Pantalla completa"
+                    subtitle: "Solo el panel de reproducción, en toda la pantalla, con el visualizador de fondo. "
+                            + "Atajo: F11; Esc para salir."
+
+                    SwitchRow {
+                        name: "Letra junto a la portada"
+                        hint: appSettings.showLyrics
+                              ? "Si la canción tiene letra sincronizada, se muestra a la derecha de la portada."
+                              : "Este perfil oculta la letra (pestaña Perfiles)."
+                        enabled: appSettings.showLyrics
+                        settingKey: "fullLyrics"
+                    }
+                    SwitchRow {
+                        name: "Ocultar los controles"
+                        hint: "Mientras suena, tras 3 segundos sin mover el ratón se ocultan los controles y el "
+                            + "cursor. Al moverlo vuelven."
+                        settingKey: "fullAutoHide"
+                    }
+                    Button {
+                        text: "Abrir pantalla completa"
+                        onClicked: page.win.toggleFullPlayer()
+                    }
+                }
+
+                SettingsCard {
+                    title: "Bandeja del sistema"
+                    subtitle: "El icono de Nómada junto al reloj: clic para mostrar la ventana, clic con la rueda "
+                            + "para pausar o reanudar y clic derecho para los controles y «Salir»."
+                    visible: tray.available
+
+                    SwitchRow {
+                        name: "Al cerrar, seguir en la bandeja"
+                        hint: "Cerrar la ventana la esconde y la música sigue sonando. Para salir del todo, "
+                            + "clic derecho en el icono → Salir."
+                        settingKey: "closeToTray"
                     }
                 }
             }
@@ -423,7 +472,7 @@ Item {
                             id: folderRow
                             required property string modelData
                             Layout.fillWidth: true
-                            spacing: 10
+                            spacing: 8
                             Label {
                                 text: "\uE8B7"
                                 font.family: iconFont
@@ -449,7 +498,7 @@ Item {
                     Label {
                         visible: player.library.folders.length === 0
                         text: "No hay carpetas. Las canciones que agregues sueltas no se vigilan."
-                        opacity: 0.55
+                        opacity: 0.5
                         font.pixelSize: 12
                     }
                     RowLayout {
@@ -473,7 +522,114 @@ Item {
                         Label {
                             visible: player.library.scanning
                             text: "Buscando…"
-                            opacity: 0.6
+                            opacity: 0.7
+                        }
+                    }
+                }
+
+                SettingsCard {
+                    id: serverCard
+                    readonly property var nd: player.navidrome
+                    title: "Servidor Navidrome"
+                    subtitle: "Escucha por streaming la música de tu servidor Navidrome: sus canciones entran en la "
+                            + "lista de «" + profiles.activeName + "» junto a las de tus carpetas, sin descargarlas. "
+                            + "La contraseña no se guarda en este equipo."
+
+                    // Sin servidor (o cambiando de cuenta): dirección, usuario y contraseña
+                    GridLayout {
+                        Layout.fillWidth: true
+                        visible: !serverCard.nd.configured
+                        columns: 2
+                        columnSpacing: 12
+                        rowSpacing: 8
+                        Label { text: "Servidor" }
+                        TextField {
+                            id: serverUrl
+                            Layout.fillWidth: true
+                            placeholderText: "http://192.168.1.10:4533"
+                            selectByMouse: true
+                            onAccepted: serverUser.forceActiveFocus()
+                        }
+                        Label { text: "Usuario" }
+                        TextField {
+                            id: serverUser
+                            Layout.fillWidth: true
+                            selectByMouse: true
+                            onAccepted: serverPassword.forceActiveFocus()
+                        }
+                        Label { text: "Contraseña" }
+                        TextField {
+                            id: serverPassword
+                            Layout.fillWidth: true
+                            echoMode: TextInput.Password
+                            selectByMouse: true
+                            onAccepted: if (connectButton.enabled) connectButton.clicked()
+                        }
+                    }
+
+                    // Con servidor
+                    RowLayout {
+                        Layout.fillWidth: true
+                        visible: serverCard.nd.configured
+                        spacing: 8
+                        Label {
+                            text: "\uE753"  // nube
+                            font.family: iconFont
+                            font.pixelSize: 16
+                            color: page.accent
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: serverCard.nd.user + " en " + serverCard.nd.url + "  ·  "
+                                  + (serverCard.nd.count === 1 ? "1 canción" : serverCard.nd.count + " canciones")
+                            elide: Text.ElideMiddle
+                        }
+                    }
+
+                    Label {
+                        Layout.fillWidth: true
+                        visible: serverCard.nd.error !== ""
+                        text: serverCard.nd.error
+                        color: "#ff6b6b"
+                        wrapMode: Text.WordWrap
+                    }
+
+                    RowLayout {
+                        spacing: 8
+                        Button {
+                            id: connectButton
+                            visible: !serverCard.nd.configured
+                            text: "Conectar"
+                            highlighted: true
+                            enabled: !serverCard.nd.busy && serverUrl.text.trim() !== ""
+                                     && serverUser.text.trim() !== "" && serverPassword.text !== ""
+                            onClicked: {
+                                serverCard.nd.connectTo(serverUrl.text, serverUser.text, serverPassword.text)
+                                serverPassword.text = ""
+                            }
+                        }
+                        Button {
+                            visible: serverCard.nd.configured
+                            text: "Sincronizar ahora"
+                            enabled: !serverCard.nd.busy
+                            onClicked: serverCard.nd.sync()
+                        }
+                        Button {
+                            visible: serverCard.nd.configured
+                            text: "Desconectar…"
+                            flat: true
+                            onClicked: forgetServerDialog.open()
+                        }
+                        BusyIndicator {
+                            visible: serverCard.nd.busy
+                            running: visible
+                            implicitWidth: 28
+                            implicitHeight: 28
+                        }
+                        Label {
+                            visible: serverCard.nd.busy
+                            text: serverCard.nd.configured ? "Sincronizando…" : "Conectando…"
+                            opacity: 0.7
                         }
                     }
                 }
@@ -481,7 +637,7 @@ Item {
                 SettingsCard {
                     title: "Estadísticas de escucha"
                     subtitle: "Guarda qué escuchas para mostrarte lo más escuchado y cuánto tiempo. "
-                            + "Todo se queda en este equipo."
+                            + "Cada perfil tiene las suyas. Todo se queda en este equipo."
 
                     RowLayout {
                         Layout.fillWidth: true
@@ -493,7 +649,7 @@ Item {
                             Label {
                                 Layout.fillWidth: true
                                 text: "Desactivadas, no se guarda nada nuevo; lo ya guardado se conserva hasta que lo borres."
-                                opacity: 0.55
+                                opacity: 0.5
                                 font.pixelSize: 12
                                 wrapMode: Text.WordWrap
                             }
@@ -518,8 +674,9 @@ Item {
                             onClicked: clearStatsDialog.open()
                         }
                         Label {
-                            text: player.stats.count === 1 ? "1 escucha guardada" : player.stats.count + " escuchas guardadas"
-                            opacity: 0.55
+                            text: (player.stats.count === 1 ? "1 escucha guardada" : player.stats.count + " escuchas guardadas")
+                                  + " en «" + profiles.activeName + "»"
+                            opacity: 0.5
                             font.pixelSize: 12
                         }
                     }
@@ -527,10 +684,12 @@ Item {
 
                 SettingsCard {
                     title: "Vaciar biblioteca"
-                    subtitle: "Quita todas las canciones de Nómada y deja de vigilar las carpetas. Los archivos no se borran."
+                    subtitle: "Quita todas las canciones de Nómada, deja de vigilar las carpetas y se desconecta de "
+                            + "Navidrome. Los archivos no se borran."
                     Button {
                         text: "Vaciar biblioteca…"
                         enabled: player.playlist.count > 0 || player.library.folders.length > 0
+                                 || player.navidrome.configured
                         onClicked: clearLibraryDialog.open()
                     }
                 }
@@ -540,7 +699,7 @@ Item {
             SettingsPage {
                 SettingsCard {
                     title: "Texto"
-                    subtitle: "Cómo se ve la letra en la vista Letra."
+                    subtitle: "Cómo se ve la letra en la vista Letra"
 
                     ChoiceRow {
                         name: "Tamaño"
@@ -628,9 +787,9 @@ Item {
             SettingsPage {
                 SettingsCard {
                     title: "Perfiles"
-                    subtitle: "Cada perfil tiene su biblioteca (carpetas, lista y cola) y sus ajustes: tema, ecualizador, "
-                            + "reproducción, visualizador y letra. El volumen, la salida de audio, las playlists, "
-                            + "las favoritas y las estadísticas son comunes. También se cambia desde el menú lateral "
+                    subtitle: "Cada perfil tiene su biblioteca (carpetas, lista y cola), sus playlists, sus estadísticas "
+                            + "y sus ajustes: tema, ecualizador, reproducción, visualizador y letra. El volumen, "
+                            + "la salida de audio y las favoritas son comunes. También se cambia desde el menú lateral "
                             + "(Ctrl+Shift+P)."
 
                     Repeater {
@@ -652,14 +811,13 @@ Item {
                                 spacing: 0
                                 Label {
                                     text: profileRow.modelData.name
-                                    font.bold: profileRow.current
                                 }
                                 Label {
                                     text: [profileRow.modelData.type === "podcast" ? "Podcast" : "Música",
                                            profileRow.modelData.builtin ? "De fábrica" : "",
                                            profileRow.modelData.id === profiles.defaultProfile ? "Al abrir" : ""]
                                           .filter(s => s).join(" · ")
-                                    opacity: 0.55
+                                    opacity: 0.5
                                     font.pixelSize: 12
                                 }
                             }
@@ -668,7 +826,7 @@ Item {
                                 visible: profileRow.current
                                 text: "En uso"
                                 color: page.accent
-                                font.bold: true
+                                font.weight: Font.DemiBold
                             }
                             Button {
                                 visible: !profileRow.current
@@ -715,7 +873,7 @@ Item {
                     }
 
                     RowLayout {
-                        Layout.topMargin: 6
+                        Layout.topMargin: 8
                         spacing: 8
                         Button {
                             text: "Nuevo perfil…"
@@ -730,7 +888,7 @@ Item {
 
                     RowLayout {
                         Layout.fillWidth: true
-                        Layout.topMargin: 10
+                        Layout.topMargin: 12
                         spacing: 12
                         ColumnLayout {
                             Layout.fillWidth: true
@@ -739,7 +897,7 @@ Item {
                             Label {
                                 Layout.fillWidth: true
                                 text: "El perfil con el que empieza. Siempre puedes cambiarlo después."
-                                opacity: 0.55
+                                opacity: 0.5
                                 font.pixelSize: 12
                                 wrapMode: Text.WordWrap
                             }
@@ -800,7 +958,7 @@ Item {
                             ? "Cada carpeta con episodios es una temporada, con su nombre."
                             : "La temporada sale del nombre: «T3», «S03E05», «Temporada 3» (o de la subcarpeta, si "
                               + "está en una). Los que no la dicen quedan en «Sin temporada»."
-                        opacity: 0.55
+                        opacity: 0.5
                         font.pixelSize: 12
                         wrapMode: Text.WordWrap
                     }
@@ -850,13 +1008,28 @@ Item {
         onAccepted: player.library.removeFolder(folder)
     }
     Dialog {
+        id: forgetServerDialog
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        title: "¿Desconectar de Navidrome?"
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        Label {
+            width: 380
+            text: "Las canciones del servidor saldrán de la lista de «" + profiles.activeName + "». "
+                + "En el servidor no se borra nada; si vuelves a conectarte, regresan."
+            wrapMode: Text.WordWrap
+        }
+        onAccepted: player.navidrome.forget()
+    }
+    Dialog {
         id: clearStatsDialog
         parent: Overlay.overlay
         anchors.centerIn: parent
         modal: true
-        title: "¿Borrar las estadísticas?"
+        title: "¿Borrar las estadísticas de «" + profiles.activeName + "»?"
         standardButtons: Dialog.Ok | Dialog.Cancel
-        Label { text: "Se borra todo el registro de lo que has escuchado. No se puede deshacer." }
+        Label { text: "Se borra lo que has escuchado en este perfil; los demás conservan las suyas. No se puede deshacer." }
         onAccepted: player.stats.clear()
     }
     Dialog {
@@ -866,7 +1039,70 @@ Item {
         modal: true
         title: "¿Vaciar la biblioteca?"
         standardButtons: Dialog.Ok | Dialog.Cancel
-        Label { text: "Se quitan todas las canciones y carpetas de Nómada. Los archivos no se borran." }
+        Label { text: "Se quitan todas las canciones y carpetas de Nómada (y el servidor Navidrome). Los archivos no se borran." }
         onAccepted: player.clear()
+    }
+    // Todos los temas, por grupos; elegir uno lo aplica al momento y el diálogo sigue abierto
+    Dialog {
+        id: allThemesDialog
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: Math.min(780, parent.width - 80)
+        height: Math.min(680, parent.height - 80)
+        modal: true
+        title: "Todos los temas"
+        standardButtons: Dialog.Close
+
+        ScrollView {
+            id: allThemesScroll
+            anchors.fill: parent
+            contentWidth: availableWidth
+            clip: true
+
+            ColumnLayout {
+                width: allThemesScroll.availableWidth
+                spacing: 12
+
+                Repeater {
+                    model: [
+                        { title: "Oscuros", themes: Themes.dark() },
+                        { title: "Claros", themes: Themes.light() },
+                    ]
+                    ColumnLayout {
+                        id: themeGroup
+                        required property var modelData
+                        Layout.fillWidth: true
+                        Layout.bottomMargin: 8
+                        spacing: 8
+
+                        Label {
+                            text: themeGroup.modelData.title + " · " + themeGroup.modelData.themes.length
+                            font.weight: Font.DemiBold
+                        }
+                        GridLayout {
+                            id: groupGrid
+                            Layout.fillWidth: true
+                            Layout.rightMargin: 12  // sitio para la barra de desplazamiento
+                            columns: Math.max(2, Math.min(5, Math.floor(width / 130)))
+                            columnSpacing: 12
+                            rowSpacing: 12
+                            Repeater {
+                                model: themeGroup.modelData.themes
+                                ThemeTile {
+                                    required property var modelData
+                                    themeKey: modelData.key
+                                    name: modelData.name
+                                    bg: modelData.window
+                                    surface: modelData.surface
+                                    secondary: modelData.secondary
+                                    accentColor: modelData.accent
+                                    textColor: modelData.text
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

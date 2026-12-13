@@ -11,7 +11,7 @@ QCoreApplication.setApplicationName("Nomada")
 app = QCoreApplication([])
 QSettings().clear()
 
-from dynamic_color import accent_from_image  # noqa: E402
+from dynamic_color import palette_from_image  # noqa: E402
 from episodes import Episodes  # noqa: E402
 from library import Library, top_folders  # noqa: E402
 from metadata import Track  # noqa: E402
@@ -68,12 +68,12 @@ from profiles import Profiles, apply_default, clean_settings, profile_ids  # noq
 
 
 class _Stub:
-    """Lo que Profiles usa de AppSettings, del reproductor y de su ecualizador."""
+    """Lo que Profiles usa de AppSettings, del reproductor, de su ecualizador y de sus estadísticas."""
 
     def __init__(self):
         self.calls = []
         self.folders = ["C:/actual"]
-        self.library, self.equalizer = self, self
+        self.library, self.equalizer, self.stats, self.playlists = self, self, self, self
 
     def __getattr__(self, name):  # save, reload, reload_profile, reload_playback…
         return lambda *a: self.calls.append(name)
@@ -100,6 +100,13 @@ with tempfile.TemporaryDirectory() as tmp:
     assert profile_settings(copy).value("theme") == "arctic" and not profile_settings(copy).contains("playlist")
     assert json.loads(profile_settings(copy).value("eq/gains")) == [2.0] * 24
     assert pm.freeName("Normal", "copia") == "Normal (copia 2)"
+    # Aviso de cambio lento: muchas canciones del perfil sin caché de etiquetas
+    stub.uncached = lambda paths: len(paths)
+    profile_settings(copy).setValue("playlist", json.dumps([f"C:/m/{i}.mp3" for i in range(149)]))
+    assert not pm.slowSwitch(copy) and not pm.slowSwitch("no-existe")
+    profile_settings(copy).setValue("playlist", json.dumps([f"C:/m/{i}.mp3" for i in range(150)]))
+    assert pm.slowSwitch(copy)
+    profile_settings(copy).remove("playlist")
     # Renombrar: también los de fábrica, nunca a un nombre ocupado
     assert pm.rename(PODCAST, "Charlas") and not pm.rename(PODCAST, "AUDIO LIBROS") and not pm.rename(PODCAST, " ")
     assert pm.rename(PODCAST, "charlas")  # el mismo perfil puede cambiar mayúsculas
@@ -139,7 +146,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not pm.remove(NORMAL) and not pm.remove(PODCAST)
     stub.calls.clear()
     pm.remove(audio)  # switchTo(NORMAL) usa el reproductor de prueba
-    assert active_id() == NORMAL and "reload_profile" in stub.calls
+    assert active_id() == NORMAL and "reload_profile" in stub.calls and "remove_profile" in stub.calls
     assert audio not in profile_ids() and not profile_settings(audio).contains("name") and pm.defaultProfile == ""
     for pid in profile_ids():
         if pid not in (NORMAL, PODCAST):
@@ -205,7 +212,104 @@ with tempfile.TemporaryDirectory() as tmp:
     st._track, st._listened = song, 100.0
     st.finish()
     assert st.summary(0)["plays"] == 4  # desactivadas: no se guarda
+    QSettings().setValue("listeningStats", True)
+
+    # Cada perfil tiene las suyas
+    QSettings().setValue("profiles/active", PODCAST)
+    assert st.summary(0)["plays"] == 0 and st.count == 0
+    st.set_track(song, True)
+    st._listened = 100.0
+    QSettings().setValue("profiles/active", NORMAL)  # cambia de perfil con la canción sonando
+    st.set_track(None, False)                       # …y cuenta para el perfil en que empezó
+    assert st.count == 4 and st.summary(0)["plays"] == 4
+    QSettings().setValue("profiles/active", PODCAST)
+    assert st.count == 1 and st.summary(0)["topSongs"][0]["title"] == "Canción"
+    assert sum(d["minutes"] for d in st.summary(7)["chart"]) == 2
+    st.clear()  # solo las del perfil activo
+    assert st.count == 0
+    QSettings().setValue("profiles/active", NORMAL)
+    assert st.count == 4
+    st.remove_profile(NORMAL)
+    assert st.count == 0
     st.close()
+
+    # Una base de antes de los perfiles: lo que había pasa a Normal
+    import sqlite3
+    legacy = os.path.join(tmp, "viejo.sqlite")
+    db = sqlite3.connect(legacy)
+    db.execute("CREATE TABLE plays (path TEXT, title TEXT, artist TEXT, album TEXT, "
+               "played_at INTEGER, listened_ms INTEGER)")
+    db.execute("CREATE INDEX plays_at ON plays (played_at)")
+    db.execute("INSERT INTO plays VALUES ('x.flac', 'Canción', 'A', 'Disco', 0, 60000)")
+    db.commit()
+    db.close()
+    st = ListeningStats(legacy)
+    assert st.count == 1
+    QSettings().setValue("profiles/active", PODCAST)
+    assert st.count == 0
+    QSettings().setValue("profiles/active", NORMAL)
+    st.close()
+    st = ListeningStats(legacy)  # abrirla otra vez no vuelve a migrar
+    assert st.count == 1
+    st.close()
+
+    # Historial y resumen mensual / anual
+    from datetime import datetime  # noqa: E402
+    st = ListeningStats(os.path.join(tmp, "resumen.sqlite"))
+    at = lambda *d: int(datetime(*d).timestamp())  # noqa: E731
+    noche = Track("n.flac", "Noche", "A, B", "Disco", "A", "", 1, 1, 200_000, False)
+    tarde = Track("t.flac", "Tarde", "C", "", "C", "", 1, 1, 200_000, False)
+    for track, when, ms in ((noche, at(2025, 3, 10, 21), 180_000), (noche, at(2025, 3, 11, 22), 180_000),
+                            (tarde, at(2025, 3, 11, 15), 60_000), (noche, at(2025, 3, 20, 23), 180_000),
+                            (tarde, at(2025, 2, 27, 10), 120_000)):
+        st.record(track, when, ms, NORMAL)
+    periods = st.recapPeriods()
+    assert [p["key"] for p in periods] == ["2025", "2025-03", "2025-02"], periods
+    assert periods[1]["label"] == "marzo de 2025"
+    r = st.recap("2025-03")
+    assert (r["plays"], r["ms"], r["songs"], r["artists"]) == (4, 600_000, 2, 3), r
+    assert r["topSongs"][0]["title"] == "Noche" and r["topSongs"][0]["row"] == -1  # sin biblioteca: -1
+    assert r["topArtists"][0]["name"] in ("A", "B") and r["topAlbum"]["title"] == "Disco"
+    assert r["streak"] == 2 and r["activeDays"] == 3 and r["moment"] == "por la noche", r
+    assert r["bestDay"] == "martes 11 de marzo de 2025" and r["bestDayMs"] == 240_000, r["bestDay"]
+    assert r["previousMs"] == 120_000 and r["newSongs"] == 1  # «Tarde» ya sonó en febrero
+    assert len(r["chart"]) == 31 and r["chart"][9]["minutes"] == 3
+    y = st.recap("2025")
+    assert y["plays"] == 5 and len(y["chart"]) == 12 and y["chart"][2]["minutes"] == 10
+    assert st.recap("2024-01")["plays"] == 0 and st.recap("nada") == {}
+    st.lookup = lambda: {"n.flac": (4, "image://cover/n")}
+    h = st.history(10)
+    assert [e["title"] for e in h] == ["Noche", "Noche", "Tarde", "Noche", "Tarde"]  # la más reciente primero
+    assert h[0]["day"] == "jueves 20 de marzo de 2025" and h[0]["time"] == "23:00"
+    assert (h[0]["row"], h[0]["cover"], h[2]["row"]) == (4, "image://cover/n", -1)
+    assert len(st.history(2)) == 2
+    counts = st.play_counts()
+    assert counts["n.flac"] == (3, at(2025, 3, 20, 23)) and counts["t.flac"][0] == 2
+    st.close()
+
+    # Escuchas de antes de que cada perfil tuviera las suyas: quedaron en Normal; se reparan una vez
+    QSettings().remove("stats/legacyProfilesFixed")
+    db_path = os.path.join(tmp, "mezcla.sqlite")
+    st = ListeningStats(db_path)
+    ep = Track("ep.mp3", "Episodio", "", "", "", "", 0, 0, 600_000, False)
+    low = Track("low.mp3", "Otra", "", "", "", "", 0, 0, 200_000, False)
+    both = Track("ambas.mp3", "En dos", "", "", "", "", 0, 0, 200_000, False)
+    for track, when in ((ep, 100), (low, 200), (both, 300), (noche, 400), (low, 600)):
+        st.record(track, when, 60_000, NORMAL)
+    st.record(low, 500, 60_000, "p-low")  # desde aquí ya se guardaba bien: la de las 600 se queda
+    libraries = {NORMAL: {"n.flac"}, PODCAST: {"ep.mp3", "ambas.mp3"}, "p-low": {"low.mp3", "ambas.mp3"}}
+    assert st.fix_legacy_profiles(libraries) == 2
+    QSettings().setValue("profiles/active", PODCAST)
+    assert [e["title"] for e in st.history(10)] == ["Episodio"]
+    QSettings().setValue("profiles/active", "p-low")
+    assert [e["title"] for e in st.history(10)] == ["Otra", "Otra"]
+    QSettings().setValue("profiles/active", NORMAL)
+    assert [e["title"] for e in st.history(10)] == ["Otra", "Noche", "En dos"]
+    assert os.path.exists(db_path + ".bak")
+    st.record(ep, 50, 60_000, NORMAL)
+    assert st.fix_legacy_profiles(libraries) == 0  # solo una vez
+    st.close()
+    QSettings().remove("stats/legacyProfilesFixed")
 
 # ------------------------------------------------------------------ álbumes
 from albums import UNSORTED_KEY, AlbumModel  # noqa: E402
@@ -365,7 +469,113 @@ with tempfile.TemporaryDirectory() as tmp:
     old_image = info["image"].replace("file:///", "")
     pls.remove(key)
     assert pls.info(key) == {} and not os.path.exists(old_image)  # la imagen copiada también se borra
-    assert [i["key"] for i in pls.items] == [FAVORITES_KEY]
+    assert [i["key"] for i in pls.items if not i["smart"]] == [FAVORITES_KEY]
+
+    # Cada perfil tiene las suyas; las de antes de los perfiles son de Normal
+    with open(os.path.join(tmp, "playlists.json"), "w", encoding="utf-8") as f:
+        json.dump([{"id": "vieja", "name": "Vieja", "image": "", "paths": ["a.mp3"]}], f)
+    pls = Playlists(lib, fav, tmp)
+    assert [p["name"] for p in pls.userPlaylists] == ["Vieja"]
+    QSettings().setValue("profiles/active", PODCAST)
+    pls.profile_changed()
+    assert pls.userPlaylists == [] and pls.info("playlist:vieja") == {} and pls.indices("playlist:vieja") == []
+    pls.addTrack("playlist:vieja", "b.mp3")  # la de otro perfil no se toca desde aquí
+    charlas = pls.create("Charlas")
+    assert [p["name"] for p in pls.userPlaylists] == ["Charlas"]
+    assert [i["key"] for i in pls.items] == [FAVORITES_KEY, charlas]  # Favoritas, en todos
+    QSettings().setValue("profiles/active", NORMAL)
+    again = Playlists(lib, fav, tmp)  # se guardó el perfil de cada una
+    assert [p["name"] for p in again.userPlaylists] == ["Vieja"] and again.indices("playlist:vieja") == [0]
+    again.remove_profile(PODCAST)
+    QSettings().setValue("profiles/active", PODCAST)
+    assert Playlists(lib, fav, tmp).userPlaylists == []
+    QSettings().setValue("profiles/active", NORMAL)
+
+# Inteligentes, varias de una vez y M3U (archivos de verdad: importar comprueba que existen)
+import time  # noqa: E402
+from playlists import SMART_PREFIX  # noqa: E402
+
+
+class _Stats(QObject):
+    changed = Signal()
+
+    def __init__(self, counts):
+        super().__init__()
+        self.counts = counts
+
+    def play_counts(self):
+        return dict(self.counts)
+
+
+with tempfile.TemporaryDirectory() as tmp:
+    songs = []
+    for i, name in enumerate(("uno.mp3", "dos.mp3", "tres.mp3", "cuatro.mp3")):
+        path = os.path.join(tmp, "música", name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "wb") as f:
+            f.write(b"x")
+        songs.append(path)
+    uno, dos, tres, cuatro = songs
+    old = time.time() - 90 * 86400
+    stats = _Stats({uno: (5, old), dos: (9, time.time()), tres: (1, old)})
+    lib = _Model(list(songs))
+    playing = [""]
+    added = []
+    pls = Playlists(lib, Favorites(), tmp, stats=stats, playing_key=lambda: playing[0],
+                    add_paths=lambda paths: (added.extend(paths), lib._paths.extend(paths)))
+    top, never, forgotten = SMART_PREFIX + "top", SMART_PREFIX + "never", SMART_PREFIX + "forgotten"
+    assert pls.indices(top) == [1, 0, 2]          # dos (9), uno (5), tres (1)
+    assert pls.indices(never) == [3]               # cuatro
+    assert pls.indices(forgotten) == [0]           # uno: 5 veces y hace 90 días (tres solo 1 vez)
+    assert pls.info(top)["smart"] and pls.info(top)["name"] == "Más escuchadas"
+    assert sorted(pls.indices(SMART_PREFIX + "recent")) == [0, 1, 2, 3]
+    shown = [i["key"] for i in pls.items if i["smart"]]
+    assert shown == [top, SMART_PREFIX + "recent", never, forgotten], shown
+    # Mientras suena, no cambia; al rehacerla (abrirla o reproducirla) sí
+    playing[0] = never
+    stats.counts[cuatro] = (1, time.time())
+    stats.changed.emit()
+    assert pls.indices(never) == [3]
+    pls.refreshSmart(never)
+    assert pls.indices(never) == []
+    assert never not in [i["key"] for i in pls.items]  # vacía: no sale en la cuadrícula
+    playing[0] = ""
+    assert pls.indices(top) == [1, 0, 3, 2]  # la que no suena se rehace sola (empate: la más reciente)
+    QSettings().setValue("profiles/active", PODCAST)
+    pls.profile_changed()
+    assert pls.indices(top) == [] and not any(i["smart"] for i in pls.items)  # en Podcast no hay
+    QSettings().setValue("profiles/active", NORMAL)
+    pls.profile_changed()
+
+    mix = pls.create("Mezcla")
+    pls.addTracks(mix, [tres, uno, tres, ""])
+    assert pls.indices(mix) == [2, 0]
+    # Exportar: rutas relativas a la carpeta del archivo; se añade la extensión si falta
+    target = os.path.join(tmp, "listas", "mezcla")
+    os.makedirs(os.path.dirname(target))
+    assert pls.exportM3u(mix, target) == 2
+    with open(target + ".m3u8", encoding="utf-8") as f:
+        lines = f.read().splitlines()
+    assert lines[0] == "#EXTM3U" and lines[1] == "#EXTINF:1,Artista - " + tres, lines
+    assert lines[2] == os.path.join("..", "música", "tres.mp3"), lines[2]
+    assert pls.exportM3u(mix, os.path.join(tmp, "no", "existe", "x.m3u")) == -1
+    # Importar: relativas, absolutas, file:// y las que no existen; las que no estaban en la lista se añaden
+    nueva = os.path.join(tmp, "música", "nueva.mp3")
+    with open(nueva, "wb") as f:
+        f.write(b"x")
+    m3u = os.path.join(tmp, "listas", "Fiesta.m3u")
+    with open(m3u, "w", encoding="cp1252") as f:  # .m3u antiguo, en la codificación de Windows
+        f.write("#EXTM3U\n#EXTINF:10,Algo\n..\\música\\dos.mp3\n" + nueva + "\n"
+                + "http://radio.example/stream\n" + os.path.join(tmp, "borrada.mp3") + "\n"
+                + "../música/dos.mp3\n")
+    result = pls.importM3u(m3u)
+    assert result["name"] == "Fiesta" and result["added"] == 2 and result["missing"] == 2, result
+    assert added == [nueva]
+    assert pls.indices(result["key"]) == [1, 4]
+    from PySide6.QtCore import QUrl  # noqa: E402
+    again = pls.importM3u(QUrl.fromLocalFile(target + ".m3u8").toString())  # como lo entrega el diálogo
+    assert pls.indices(again["key"]) == [2, 0] and again["missing"] == 0
+    assert "error" in pls.importM3u(os.path.join(tmp, "no-existe.m3u"))
 
 # ------------------------------------------------------------ caché de etiquetas
 from tag_cache import TagCache  # noqa: E402
@@ -405,13 +615,47 @@ with tempfile.TemporaryDirectory() as tmp:
     c.read(song_path)
     assert c.gain(song_path) is None  # archivo editado: hay que volver a analizarlo
 
+    # Las canciones de otro perfil no se leen en esta sesión, pero `retain` las deja en la caché
+    st = os.stat(song_path)
+    c.set_gain(song_path, st.st_mtime_ns, st.st_size, -3.0)
+    c.save()
+    c = TagCache(tmp)
+    c.retain([song_path, os.path.join(tmp, "no-estaba.flac")])
+    c.save()
+    c = TagCache(tmp)
+    assert song_path in c._old and len(c._old) == 1
+    assert c.missing([song_path, os.path.join(tmp, "nueva.flac")]) == 1
+    c._old[song_path][2] = "de la caché"
+    assert c.read(song_path).title == "de la caché" and c.gain(song_path) == -3.0
+
 # ------------------------------------------------------------ color portada
 img = QImage(32, 32, QImage.Format.Format_RGB32)
 img.fill(QColor("#1040c0"))
-color = QColor(accent_from_image(img))
-assert abs(color.hslHue() - QColor("#1040c0").hslHue()) <= 3 and color.lightness() > 140, color.name()
+accent, base = (QColor(c) for c in palette_from_image(img))
+assert abs(accent.hslHue() - QColor("#1040c0").hslHue()) <= 3 and accent.lightness() > 140, accent.name()
+assert abs(base.hslHue() - QColor("#1040c0").hslHue()) <= 3 and base.hslSaturationF() > 0.4, base.name()
 img.fill(QColor("#808080"))
-assert accent_from_image(img) == ""  # gris: se usa el acento por defecto
+accent, base = (QColor(c) for c in palette_from_image(img))
+assert accent.hslSaturation() == 0 and base.hslSaturation() == 0  # gris: tema gris, no naranja
+# Blanco y negro con un título rojo: fondo gris, acento rojo
+img.fill(QColor("#151515"))
+for x in range(32):
+    for y in range(2):
+        img.setPixelColor(x, y, QColor("#e02020"))
+accent, base = (QColor(c) for c in palette_from_image(img))
+assert accent.hslHue() in range(0, 6) or accent.hslHue() > 354, accent.name()
+assert base.hslSaturation() == 0, base.name()
+# Fondo azul grande con un detalle amarillo: el fondo sigue al azul
+img.fill(QColor("#1d3d6b"))
+for x in range(6):
+    for y in range(6):
+        img.setPixelColor(x, y, QColor("#ffe000"))
+accent, base = (QColor(c) for c in palette_from_image(img))
+assert 200 <= base.hslHue() <= 225 and 200 <= accent.hslHue() <= 225, (accent.name(), base.name())
+# Portada café apagada: el acento no se vuelve naranja chillón
+img.fill(QColor("#6b5844"))
+accent = QColor(palette_from_image(img)[0])
+assert accent.hslSaturationF() < 0.4, accent.name()
 
 QSettings().clear()
 print("ok")

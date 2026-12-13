@@ -8,6 +8,7 @@ Dialog {
     id: dialog
     property string key: ""
     property string pendingPath: ""   // canción que se añade al crearla («Nueva playlist…» desde una canción)
+    property var pendingPaths: []     // varias (guardar la cola como playlist)
     property string chosenImage: ""   // URL elegida y aún no guardada; "-" = quitar la imagen
     signal created(string key)
 
@@ -42,13 +43,15 @@ Dialog {
             player.playlists.setImage(k, chosenImage)
         if (pendingPath !== "")
             player.playlists.addTrack(k, pendingPath)
+        if (pendingPaths.length > 0)
+            player.playlists.addTracks(k, pendingPaths)
         if (!editing)
             created(k)
     }
 
     RowLayout {
         width: parent.width
-        spacing: 18
+        spacing: 16
 
         PlaylistCover {
             Layout.preferredWidth: 140
@@ -62,7 +65,7 @@ Dialog {
         ColumnLayout {
             Layout.fillWidth: true
             Layout.alignment: Qt.AlignTop
-            spacing: 10
+            spacing: 8
 
             Label { text: "Nombre" }
             TextField {
@@ -72,7 +75,7 @@ Dialog {
                 onAccepted: dialog.accept()
             }
             Button {
-                Layout.topMargin: 6
+                Layout.topMargin: 8
                 text: "Elegir imagen…"
                 onClicked: imageDialog.open()
             }
@@ -85,7 +88,7 @@ Dialog {
             Label {
                 Layout.fillWidth: true
                 text: "Sin imagen, la portada es un mosaico con las carátulas de sus canciones."
-                opacity: 0.55
+                opacity: 0.5
                 font.pixelSize: 11
                 wrapMode: Text.WordWrap
             }

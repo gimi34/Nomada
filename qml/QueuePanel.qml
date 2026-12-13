@@ -14,18 +14,18 @@ Drawer {
 
     ColumnLayout {
         anchors.fill: parent
-        anchors.topMargin: 14
-        spacing: 6
+        anchors.topMargin: 16
+        spacing: 8
 
         RowLayout {
             Layout.fillWidth: true
             Layout.leftMargin: 20
-            Layout.rightMargin: 10
+            Layout.rightMargin: 12
             Label {
                 Layout.fillWidth: true
                 text: "A continuación"
-                font.pixelSize: 18
-                font.bold: true
+                font.pixelSize: 16
+                font.weight: Font.DemiBold
             }
             Button {
                 text: "Vaciar"
@@ -45,13 +45,24 @@ Drawer {
             Layout.fillWidth: true
             Layout.leftMargin: 20
             Layout.rightMargin: 20
-            text: panel.up.count > 0
-                  ? Util.songs(panel.up.count) + " en la cola. Después sigue la lista donde estaba."
-                  : ""
+            text: panel.up.count === 0 ? ""
+                  : Util.songs(panel.up.count) + " en la cola. Después sigue la lista donde estaba."
             visible: text !== ""
-            opacity: 0.55
+            opacity: 0.5
             font.pixelSize: 12
             wrapMode: Text.WordWrap
+        }
+        Button {
+            Layout.leftMargin: 12
+            text: "Guardar como playlist…"
+            flat: true
+            visible: panel.up.count > 0
+            focusPolicy: Qt.NoFocus
+            onClicked: {
+                // Las canciones quedan en el diálogo: la cola puede seguir avanzando mientras tanto
+                panel.win.openPlaylistDialog("", "", panel.up.items.map(i => i.path))
+                panel.close()
+            }
         }
 
         ListView {
@@ -64,67 +75,71 @@ Drawer {
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: ScrollBar {}
 
-            delegate: Item {
+            delegate: Column {
                 id: item
                 required property int index
                 required property var modelData
                 width: list.width
-                height: 58
 
-                HoverHandler { id: hover }
-                Rectangle {
-                    anchors.fill: parent
-                    anchors.leftMargin: 8
-                    anchors.rightMargin: 8
-                    radius: 6
-                    color: hover.hovered && panel.win ? panel.win.hoverColor : "transparent"
-                }
-                MouseArea {
-                    anchors.fill: parent
-                    onDoubleClicked: player.playFromQueue(item.index)
-                }
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 18
-                    anchors.rightMargin: 12
-                    spacing: 10
-                    CoverArt {
-                        Layout.preferredWidth: 40
-                        Layout.preferredHeight: 40
-                        source: item.modelData.cover
-                        radius: 4
-                        glyphSize: 14
-                        decodeSize: 84
+                Item {
+                    width: list.width
+                    height: 56
+
+                    HoverHandler { id: hover }
+                    Rectangle {
+                        anchors.fill: parent
+                        anchors.leftMargin: 8
+                        anchors.rightMargin: 8
+                        radius: 8
+                        color: hover.hovered && panel.win ? panel.win.hoverColor : "transparent"
                     }
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        spacing: 0
-                        Label {
-                            Layout.fillWidth: true
-                            text: item.modelData.title
-                            elide: Text.ElideRight
+                    MouseArea {
+                        anchors.fill: parent
+                        onDoubleClicked: player.playFromQueue(item.index)
+                    }
+                    RowLayout {
+                        anchors.fill: parent
+                        anchors.leftMargin: 16
+                        anchors.rightMargin: 16
+                        spacing: 12
+                        CoverArt {
+                            Layout.preferredWidth: 40
+                            Layout.preferredHeight: 40
+                            source: item.modelData.cover
+                            radius: 4
+                            glyphSize: 14
+                            decodeSize: 84
                         }
-                        Label {
+                        ColumnLayout {
                             Layout.fillWidth: true
-                            text: Util.join([item.modelData.artist, Util.fmt(item.modelData.duration)])
-                            elide: Text.ElideRight
-                            opacity: 0.6
-                            font.pixelSize: 12
+                            spacing: 0
+                            Label {
+                                Layout.fillWidth: true
+                                text: item.modelData.title
+                                elide: Text.ElideRight
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                text: Util.join([item.modelData.artist, Util.fmt(item.modelData.duration)])
+                                elide: Text.ElideRight
+                                opacity: 0.7
+                                font.pixelSize: 12
+                            }
                         }
-                    }
-                    IconButton {
-                        glyph: ""  // subir
-                        size: 11
-                        tip: "Subir"
-                        visible: hover.hovered && item.index > 0
-                        onClicked: panel.up.move(item.index, item.index - 1)
-                    }
-                    IconButton {
-                        glyph: ""
-                        size: 11
-                        tip: "Quitar de la cola"
-                        visible: hover.hovered
-                        onClicked: panel.up.removeAt(item.index)
+                        IconButton {
+                            glyph: ""  // subir
+                            size: 11
+                            tip: "Subir"
+                            visible: hover.hovered && item.index > 0
+                            onClicked: panel.up.move(item.index, item.index - 1)
+                        }
+                        IconButton {
+                            glyph: ""
+                            size: 11
+                            tip: "Quitar de la cola"
+                            visible: hover.hovered
+                            onClicked: panel.up.removeAt(item.index)
+                        }
                     }
                 }
             }

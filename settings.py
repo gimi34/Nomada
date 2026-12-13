@@ -1,12 +1,32 @@
+import re
+from pathlib import Path
+
 from PySide6.QtCore import QObject, QSettings, Qt, Property, Signal
 from PySide6.QtGui import QGuiApplication
 
 from profiles import PODCAST_TYPE, active_type, profile_settings
 
+
+def _read_themes() -> dict:
+    """Temas de qml/themes.js: clave -> True si es claro (misma regla que `isLight` allí)."""
+    here = Path(__file__).parent
+    # En el APK está en qml_android/ (android/build.sh lo copia ahí)
+    path = here / "qml" / "themes.js"
+    if not path.exists():
+        path = here / "qml_android" / "themes.js"
+    text = path.read_text(encoding="utf-8")
+    themes = {}
+    for key, window in re.findall(r'key:\s*"(\w+)".*?window:\s*"#([0-9a-fA-F]{6})"', text):
+        r, g, b = (int(window[i:i + 2], 16) for i in (0, 2, 4))
+        themes[key] = (0.299 * r + 0.587 * g + 0.114 * b) / 255 > 0.5
+    return themes
+
+
+THEMES = _read_themes()
+
 # nombre -> (valor por defecto, valores permitidos)
 OPTIONS = {
-    "theme": ("orange", ("orange", "midnight", "forest", "sunset", "arctic", "burgundy", "monochrome",
-                         "dynamic", "system","Purple Haze")),
+    "theme": ("orange", (*THEMES, "dynamic", "system")),
     "lyricsSize": ("large", ("small", "medium", "large", "xlarge")),
     "lyricsAlign": ("center", ("left", "center", "right")),
     "lyricsAnchor": ("center", ("top", "center", "bottom")),
@@ -29,12 +49,16 @@ FLAGS = {
     "showLyrics": True,
     "showStats": True,
     "showUnsorted": True,  # «Sin clasificar» en Álbumes: las canciones sin etiqueta de álbum
+    # Pantalla completa de reproducción
+    "fullLyrics": True,    # la letra a la derecha de la portada, si la canción tiene
+    "fullAutoHide": True,  # mientras suena, ocultar controles y cursor tras unos segundos sin mover el ratón
+    "closeToTray": True,   # cerrar la ventana la deja en la bandeja del sistema (la música sigue)
 }
 
 # En los perfiles de tipo Podcast cambian estos valores por defecto: una interfaz más sencilla
 PODCAST_DEFAULTS = {"showLyrics": False, "visualizer": False}  # «Álbumes» es Temporadas: se ve
 
-GLOBAL = {"listeningStats"}  # iguales en todos los perfiles; el resto es de cada perfil
+GLOBAL = {"listeningStats", "fullLyrics", "fullAutoHide", "closeToTray"}  # iguales en todos los perfiles; el resto es de cada perfil
 
 
 def _store(name: str) -> QSettings:
@@ -94,9 +118,11 @@ class AppSettings(QObject):
             self.changed.emit()
 
     def _apply_theme(self):
-        # Todos los temas propios (también "dynamic") son oscuros; "system" sigue el modo de Windows.
-        dark = self._values["theme"] != "system"
-        QGuiApplication.styleHints().setColorScheme(Qt.ColorScheme.Dark if dark else Qt.ColorScheme.Unknown)
+        # "dynamic" es oscuro; los de themes.js, según su fondo; "system" sigue el modo de Windows.
+        theme = self._values["theme"]
+        scheme = (Qt.ColorScheme.Unknown if theme == "system"
+                  else Qt.ColorScheme.Light if THEMES.get(theme) else Qt.ColorScheme.Dark)
+        QGuiApplication.styleHints().setColorScheme(scheme)
 
     theme = _option("theme", changed)
     lyricsSize = _option("lyricsSize", changed)
@@ -115,3 +141,6 @@ class AppSettings(QObject):
     showLyrics = _flag("showLyrics", changed)
     showStats = _flag("showStats", changed)
     showUnsorted = _flag("showUnsorted", changed)
+    fullLyrics = _flag("fullLyrics", changed)
+    fullAutoHide = _flag("fullAutoHide", changed)
+    closeToTray = _flag("closeToTray", changed)

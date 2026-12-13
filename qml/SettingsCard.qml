@@ -14,7 +14,7 @@ Rectangle {
 
     Layout.fillWidth: true
     implicitHeight: body.implicitHeight + 40
-    radius: 10
+    radius: 12
     color: Qt.rgba(fg.r, fg.g, fg.b, 0.04)
     border.width: 1
     border.color: Qt.rgba(fg.r, fg.g, fg.b, 0.08)
@@ -32,14 +32,14 @@ Rectangle {
             spacing: 2
             Label {
                 text: card.title
-                font.pixelSize: 15
-                font.bold: true
+                font.pixelSize: 16
+                font.weight: Font.DemiBold
             }
             Label {
                 Layout.fillWidth: true
                 visible: card.subtitle !== ""
                 text: card.subtitle
-                opacity: 0.55
+                opacity: 0.5
                 font.pixelSize: 12
                 wrapMode: Text.WordWrap
             }

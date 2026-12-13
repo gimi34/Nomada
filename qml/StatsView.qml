@@ -39,7 +39,7 @@ Item {
         Layout.fillWidth: true
         Layout.preferredWidth: 1
         implicitHeight: 84
-        radius: 10
+        radius: 12
         color: Qt.rgba(view.fg.r, view.fg.g, view.fg.b, 0.04)
         border.width: 1
         border.color: Qt.rgba(view.fg.r, view.fg.g, view.fg.b, 0.08)
@@ -47,8 +47,8 @@ Item {
             anchors.verticalCenter: parent.verticalCenter
             x: 18
             spacing: 4
-            Label { text: parent.parent.label; opacity: 0.6; font.pixelSize: 12 }
-            Label { text: parent.parent.value; font.pixelSize: 24; font.bold: true }
+            Label { text: parent.parent.label; opacity: 0.7; font.pixelSize: 12 }
+            Label { text: parent.parent.value; font.pixelSize: 28; font.weight: Font.DemiBold }
         }
     }
 
@@ -65,7 +65,7 @@ Item {
                 required property int index
                 required property var modelData
                 Layout.fillWidth: true
-                spacing: 10
+                spacing: 8
                 Label {
                     Layout.preferredWidth: 18
                     text: entry.index + 1
@@ -86,7 +86,7 @@ Item {
                         visible: (entry.modelData.artist ?? "") !== ""
                         text: entry.modelData.artist ?? ""
                         elide: Text.ElideRight
-                        opacity: 0.6
+                        opacity: 0.7
                         font.pixelSize: 12
                     }
                 }
@@ -108,6 +108,8 @@ Item {
         }
     }
 
+    RecapDialog { id: recapDialog }
+
     ScrollView {
         id: scroll
         anchors.fill: parent
@@ -124,7 +126,7 @@ Item {
             // ------------------------------------------------------- periodo
             RowLayout {
                 Layout.fillWidth: true
-                spacing: 6
+                spacing: 8
                 Repeater {
                     model: [{ days: 7, text: "7 días" }, { days: 30, text: "30 días" }, { days: 0, text: "Siempre" }]
                     Button {
@@ -136,6 +138,16 @@ Item {
                     }
                 }
                 Item { Layout.fillWidth: true }
+                Button {
+                    text: "Tu resumen"
+                    highlighted: true
+                    focusPolicy: Qt.NoFocus
+                    enabled: player.stats.count > 0
+                    onClicked: recapDialog.openRecap()
+                    ToolTip.text: "Tu mes o tu año en música: lo más escuchado, tus costumbres y tus cifras"
+                    ToolTip.visible: hovered
+                    ToolTip.delay: 600
+                }
             }
 
             // Desactivadas: lo guardado se sigue viendo, pero no se añade nada
@@ -144,7 +156,7 @@ Item {
                 visible: !appSettings.listeningStats
                 implicitHeight: offRow.implicitHeight + 24
                 radius: 8
-                color: Qt.rgba(view.accent.r, view.accent.g, view.accent.b, 0.12)
+                color: Qt.rgba(view.accent.r, view.accent.g, view.accent.b, 0.16)
                 RowLayout {
                     id: offRow
                     anchors.fill: parent
@@ -203,7 +215,7 @@ Item {
                         id: barsRow
                         anchors.left: parent.left
                         anchors.right: parent.right
-                        anchors.rightMargin: 50
+                        anchors.rightMargin: 48
                         y: 10
                         height: 130
                         spacing: 2
@@ -261,7 +273,7 @@ Item {
                             x: barsRow.x + index * (barsRow.barWidth + barsRow.spacing) + barsRow.barWidth / 2 - width / 2
                             y: 146
                             text: modelData.label
-                            opacity: 0.55
+                            opacity: 0.5
                             font.pixelSize: 11
                         }
                     }
@@ -282,7 +294,8 @@ Item {
             Label {
                 Layout.fillWidth: true
                 Layout.bottomMargin: 24
-                text: "Una canción cuenta como escuchada si suena al menos 30 segundos (o la mitad, si es más corta). "
+                text: "Estadísticas del perfil «" + profiles.activeName + "»: cada perfil tiene las suyas. "
+                    + "Una canción cuenta como escuchada si suena al menos 30 segundos (o la mitad, si es más corta). "
                     + "Todo se guarda solo en este equipo. Puedes desactivarlo o borrarlo en Configuración → Biblioteca."
                 opacity: 0.5
                 font.pixelSize: 11

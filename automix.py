@@ -14,6 +14,7 @@ from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, QUrl, Signal
 
 import rhythm
 from audio_engine import CHANNELS, AudioEngine, _float_format
+from navidrome import source
 
 LEAD_MS = 90_000        # cuánto antes del final se prepara
 MIN_DURATION_MS = 60_000
@@ -226,7 +227,8 @@ def _decode(path: str, rate: int, head_s: float = 0, tail_s: float = 0):
     from PySide6.QtMultimedia import QAudioDecoder
     decoder = QAudioDecoder()
     decoder.setAudioFormat(_float_format(rate))
-    decoder.setSource(QUrl.fromLocalFile(path))
+    # `path` puede ser la URL del stream (canciones de Navidrome): el proceso hijo no conoce el servidor
+    decoder.setSource(QUrl(path) if "://" in path else QUrl.fromLocalFile(path))
     chunks, state = [], {"frames": 0, "kept": 0, "done": False, "ok": True}
     loop = QEventLoop()
 
@@ -357,7 +359,7 @@ class AutoMix(QObject):
     def prepare(self, index: int, path_a: str, path_b: str, gains_a, gains_b):
         self.cancel()
         self.index, self.path = index, path_b
-        self._args = (path_a, path_b, self._engine.rate(), gains_a, gains_b)
+        self._args = (source(path_a), source(path_b), self._engine.rate(), gains_a, gains_b)
         self._delay.start()
 
     def _launch(self):

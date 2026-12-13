@@ -37,8 +37,8 @@ Item {
     GridView {
         id: grid
         anchors.fill: parent
-        anchors.leftMargin: 10
-        anchors.rightMargin: 10
+        anchors.leftMargin: 12
+        anchors.rightMargin: 12
         visible: view.openKey === ""
         clip: true
         model: albumSearch  // filtrado por el buscador
@@ -83,7 +83,7 @@ Item {
                     CoverArt {
                         anchors.fill: parent
                         source: card.model.cover
-                        radius: 6
+                        radius: 8
                         glyphSize: width / 3
                         decodeSize: 320
                     }
@@ -107,7 +107,7 @@ Item {
                     width: parent.width
                     topPadding: 4
                     text: card.model.title
-                    font.bold: true
+                    font.weight: Font.DemiBold
                     elide: Text.ElideRight
                 }
                 Label {
@@ -125,7 +125,7 @@ Item {
                              : Util.join([card.model.artist, card.model.year])
                     }
                     elide: Text.ElideRight
-                    opacity: 0.6
+                    opacity: 0.7
                     font.pixelSize: 12
                 }
             }
@@ -163,7 +163,7 @@ Item {
         spacing: 0
 
         IconButton {
-            Layout.leftMargin: 14
+            Layout.leftMargin: 16
             glyph: ""
             tip: view.podcast ? "Volver a temporadas" : "Volver a álbumes"
             onClicked: view.openKey = ""
@@ -174,7 +174,7 @@ Item {
             Layout.leftMargin: 28
             Layout.rightMargin: 28
             Layout.bottomMargin: 16
-            spacing: 22
+            spacing: 24
 
             CoverArt {
                 Layout.preferredWidth: 160
@@ -191,16 +191,16 @@ Item {
                 Layout.fillWidth: true
                 spacing: 4
                 Label {
-                    text: view.podcast ? (view.unsortedOpen ? "EPISODIOS" : "TEMPORADA") : view.unsortedOpen ? "LISTA" : "ÁLBUM"
+                    text: view.podcast ? (view.unsortedOpen ? "Episodios" : "Temporada") : view.unsortedOpen ? "Lista" : "Álbum"
                     opacity: 0.5
-                    font.pixelSize: 11
-                    font.bold: true
+                    font.pixelSize: 12
+                    font.weight: Font.DemiBold
                 }
                 Label {
                     Layout.fillWidth: true
                     text: view.info.title ?? ""
-                    font.pixelSize: 26
-                    font.bold: true
+                    font.pixelSize: 28
+                    font.weight: Font.DemiBold
                     wrapMode: Text.WordWrap
                     maximumLineCount: 2
                     elide: Text.ElideRight
@@ -220,12 +220,12 @@ Item {
                         ? "Episodios sin subcarpeta ni temporada en el nombre. Usa «Mover a temporada…» en su menú, "
                           + "o asígnalos todos a la vez."
                         : "Canciones sin etiqueta de álbum. Sin título, se muestran con el nombre del archivo."
-                    opacity: 0.55
+                    opacity: 0.5
                     font.pixelSize: 12
                     wrapMode: Text.WordWrap
                 }
                 RowLayout {
-                    Layout.topMargin: 10
+                    Layout.topMargin: 12
                     spacing: 8
                     Button {
                         // Temporada: el primer episodio sin terminar, donde se quedó

@@ -1,7 +1,8 @@
 """Perfiles: cada uno tiene su biblioteca y sus ajustes.
 
 Lo de un perfil se guarda en `QSettings` dentro del grupo `profiles/<id>/`; lo común a todos
-(volumen, dispositivo de salida, estadísticas, playlists y favoritas) sigue fuera.
+(volumen, dispositivo de salida y favoritas) sigue fuera. Las estadísticas y las playlists también
+son de cada perfil, pero se guardan aparte (ver stats.py y playlists.py).
 Los dos de fábrica, Normal y Podcast, se pueden renombrar y restaurar, pero no borrar.
 Los demás («p-…») se crean desde cero, duplicando otro o importando un archivo JSON.
 """
@@ -19,7 +20,7 @@ BUILTIN = {NORMAL: ("Normal", MUSIC_TYPE), PODCAST: ("Podcast", PODCAST_TYPE)}
 NAME_MAX = 40
 
 # Biblioteca y lo que estaba sonando: no se exporta, ni se duplica, ni se restaura
-LIBRARY_KEYS = ("folders", "playlist", "index", "position", "album", "upNext")
+LIBRARY_KEYS = ("folders", "navidrome", "playlist", "index", "position", "album", "upNext")
 # Ajustes del perfil: lo que se exporta, se duplica y se restaura
 SETTING_KEYS = (
     # reproducción
@@ -34,6 +35,7 @@ SETTING_KEYS = (
 PROFILE_KEYS = LIBRARY_KEYS + SETTING_KEYS  # todo lo que guarda cada perfil por separado
 
 EXPORT_FORMAT, EXPORT_VERSION = "nomada-perfil", 1
+SLOW_SWITCH_SONGS = 150  # sin caché, abrir cada archivo cuesta ~4 ms: desde aquí se nota (más de ½ s)
 EQ_BANDS, EQ_LIMIT_DB = 24, 12.0
 
 
@@ -59,6 +61,23 @@ def profile_ids() -> list[str]:
     except ValueError:
         ids = []
     return [i for i in ids if isinstance(i, str)] or list(BUILTIN)
+
+
+def profile_paths(pid: str) -> set[str]:
+    """Las canciones guardadas en la lista de ese perfil."""
+    try:
+        return set(json.loads(profile_settings(pid).value("playlist", "[]", type=str)))
+    except (ValueError, TypeError):
+        return set()
+
+
+def other_profiles_paths() -> set[str]:
+    """Las canciones guardadas en las listas de los perfiles que no están activos."""
+    paths, active = set(), active_id()
+    for pid in profile_ids():
+        if pid != active:
+            paths |= profile_paths(pid)
+    return paths
 
 
 def migrate():
@@ -218,6 +237,17 @@ class Profiles(QObject):
         s = profile_settings(pid)
         return not s.contains("folders") and not s.contains("playlist")
 
+    @Slot(str, result=bool)
+    def slowSwitch(self, pid: str) -> bool:
+        """Cambiar a él tardará: muchas de sus canciones no están en la caché de etiquetas (pasa la
+        primera vez) y habrá que abrir cada archivo. La interfaz avisa antes, porque mientras tanto
+        no puede dibujar."""
+        try:
+            paths = json.loads(profile_settings(pid).value("playlist", "[]", type=str))
+        except (ValueError, TypeError):
+            return False
+        return self._player.uncached(paths) >= SLOW_SWITCH_SONGS
+
     @Slot(str)
     def switchTo(self, pid: str):
         if pid == active_id() or pid not in profile_ids():
@@ -281,13 +311,15 @@ class Profiles(QObject):
     @Slot(str, result=bool)
     def remove(self, pid: str) -> bool:
         """Borra un perfil propio (los de fábrica no). Si estaba en uso, antes se pasa a Normal.
-        Solo se borran sus ajustes y su lista: los archivos de música no se tocan."""
+        Se borran sus ajustes, su lista, sus playlists y sus estadísticas: los archivos no se tocan."""
         if pid in BUILTIN or pid not in profile_ids():
             return False
         if pid == active_id():
             self.switchTo(NORMAL)
         s = QSettings()
         s.remove(f"profiles/{pid}")
+        self._player.stats.remove_profile(pid)
+        self._player.playlists.remove_profile(pid)
         s.setValue("profiles/order", json.dumps([i for i in profile_ids() if i != pid]))
         if s.value("profiles/default", "", type=str) == pid:
             s.setValue("profiles/default", "")

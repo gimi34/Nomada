@@ -21,16 +21,13 @@ Item {
         anchors.fill: parent
         visible: cover.special
         radius: cover.radius
-        gradient: Gradient {
-            GradientStop { position: 0; color: Qt.lighter(cover.accent, 1.2) }
-            GradientStop { position: 1; color: Qt.darker(cover.accent, 2.6) }
-        }
+        color: ApplicationWindow.window ? ApplicationWindow.window.palette.button : "#2a2a2e"
         Text {
             anchors.centerIn: parent
             text: ""
             font.family: iconFont
             font.pixelSize: parent.width / 3
-            color: "white"
+            color: cover.accent
         }
     }
 

@@ -28,7 +28,7 @@ ColumnLayout {
     component Note: Label {
         Layout.fillWidth: true
         Layout.leftMargin: 32
-        opacity: 0.6
+        opacity: 0.7
         font.pixelSize: 12
         wrapMode: Text.WrapAnywhere
     }
@@ -43,7 +43,7 @@ ColumnLayout {
             : "El perfil actual no tiene carpetas: «" + picker.profileName + "» empezará vacío."
     }
     RadioButton {
-        Layout.topMargin: 6
+        Layout.topMargin: 8
         text: "Seleccionar otra carpeta"
         checked: !picker.keep
         onToggled: picker.keep = false
@@ -51,7 +51,7 @@ ColumnLayout {
     RowLayout {
         Layout.fillWidth: true
         Layout.leftMargin: 32
-        spacing: 10
+        spacing: 8
         Label {
             Layout.fillWidth: true
             text: picker.chosenPath !== "" ? picker.chosenPath : "Ninguna carpeta elegida"
@@ -65,10 +65,10 @@ ColumnLayout {
     }
     Label {
         Layout.fillWidth: true
-        Layout.topMargin: 6
+        Layout.topMargin: 8
         text: "Los archivos no se mueven, ni se copian, ni se borran. Podrás cambiar las carpetas del perfil "
             + "en Configuración › Biblioteca."
-        opacity: 0.55
+        opacity: 0.5
         font.pixelSize: 11
         wrapMode: Text.WordWrap
     }

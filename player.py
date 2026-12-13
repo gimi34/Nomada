@@ -3,7 +3,7 @@ import json
 import os
 import random
 
-from PySide6.QtCore import QCoreApplication, QObject, QSettings, QTimer, QUrl, Property, Signal, Slot
+from PySide6.QtCore import QCoreApplication, QObject, QSettings, QThreadPool, QTimer, QUrl, Property, Signal, Slot
 from PySide6.QtMultimedia import QMediaDevices, QMediaPlayer
 
 from albums import AlbumModel
@@ -19,12 +19,13 @@ from favorites import Favorites
 from levels import LevelMeter
 from spectrum import Spectrum
 from library import Library, collect_audio_files, path_key
-from metadata import read_audio_info, read_lyrics, read_track
+from metadata import is_remote, read_audio_info, read_lyrics, read_track
+from navidrome import Navidrome, fetch_lyrics, media_url
 from loudness import LoudnessScanner
 from tag_cache import TagCache
 from playlist import PlaylistModel
-from profiles import PODCAST_TYPE, active_type, profile_settings
-from playlists import FAVORITES_KEY, PREFIX as PLAYLIST_PREFIX, Playlists
+from profiles import PODCAST_TYPE, active_type, other_profiles_paths, profile_ids, profile_paths, profile_settings
+from playlists import FAVORITES_KEY, PREFIX as PLAYLIST_PREFIX, SMART_PREFIX, Playlists
 from settings import FLAGS, OPTIONS
 from sleep_timer import SleepTimer
 from stats import ListeningStats
@@ -53,6 +54,7 @@ class Player(QObject):
     audioDevicesChanged = Signal()
     audioDeviceChanged = Signal()
     outputDeviceChanged = Signal()
+    _remoteLyrics = Signal(int, object, bool)  # letra que llegó del servidor (desde otro hilo)
 
     def __init__(self, covers: CoverProvider, parent=None):
         super().__init__(parent)
@@ -60,11 +62,20 @@ class Player(QObject):
         self._model = PlaylistModel(covers, self)
         self._albums = AlbumModel(self._model, covers, self)
         self._favorites = Favorites(self)
-        self._playlists = Playlists(self._model, self._favorites, parent=self)
+        self._stats = ListeningStats(parent=self)
+        self._stats.lookup = self._library_lookup  # historial y resumen: carátula y fila de cada canción
+        # Las escuchas de antes de que cada perfil tuviera las suyas: al perfil donde sonaron (una vez)
+        self._stats.fix_legacy_profiles({pid: profile_paths(pid) for pid in profile_ids()})
+        self._playlists = Playlists(self._model, self._favorites, parent=self, stats=self._stats,
+                                    playing_key=lambda: self._album_key, add_paths=self.addPaths)
         self._up_next = UpNext(self._model, self)
         self._library = Library(self._model.paths, self)
+        self._navidrome = Navidrome(self)
+        self._navidrome.songsArrived.connect(self._on_server_songs)
+        self._navidrome.signedOut.connect(self._remove_server_songs)
+        self._lyrics_token = 0
+        self._remoteLyrics.connect(self._on_remote_lyrics)
         self._cover_accent = CoverAccent(self._track, self)
-        self._stats = ListeningStats(parent=self)
         self._episodes = Episodes(parent=self)
         self._seasons = Seasons(parent=self)
         self._albums.use_seasons(self._seasons, lambda: self._library.folders)
@@ -128,6 +139,7 @@ class Player(QObject):
 
         self._restore()
         QTimer.singleShot(0, self._library.start)  # escaneo en segundo plano, con la ventana ya abierta
+        QTimer.singleShot(0, self._navidrome.sync)
 
         # Guardar al momento cada cambio (no solo al cerrar): así no se pierde
         # nada aunque se cierre la terminal o la app termine de golpe.
@@ -244,6 +256,7 @@ class Player(QObject):
     playlists = Property(QObject, lambda self: self._playlists, constant=True)
     upNext = Property(QObject, lambda self: self._up_next, constant=True)
     library = Property(QObject, lambda self: self._library, constant=True)
+    navidrome = Property(QObject, lambda self: self._navidrome, constant=True)
     coverAccent = Property(QObject, lambda self: self._cover_accent, constant=True)
     stats = Property(QObject, lambda self: self._stats, constant=True)
     episodes = Property(QObject, lambda self: self._episodes, constant=True)
@@ -332,7 +345,7 @@ class Player(QObject):
             self.queueChanged.emit()
 
     def _context_indices(self, key: str) -> list[int]:
-        if key == FAVORITES_KEY or key.startswith(PLAYLIST_PREFIX):
+        if key == FAVORITES_KEY or key.startswith((PLAYLIST_PREFIX, SMART_PREFIX)):
             return self._playlists.indices(key)
         return self._albums.indices(key)
 
@@ -348,7 +361,18 @@ class Player(QObject):
     # ----------------------------------------------------------------- letras
     def _load_lyrics(self):
         t = self._track()
-        self._lyrics, self._lyrics_synced = read_lyrics(t.path) if t else ([], False)
+        self._lyrics_token += 1
+        if t is not None and is_remote(t.path):  # se pide al servidor sin esperar: llega por _remoteLyrics
+            token, path = self._lyrics_token, t.path
+            QThreadPool.globalInstance().start(lambda: self._remoteLyrics.emit(token, *fetch_lyrics(path)))
+        self._show_lyrics(*(read_lyrics(t.path) if t else ([], False)))
+
+    def _on_remote_lyrics(self, token: int, lyrics, synced: bool):
+        if token == self._lyrics_token and lyrics:
+            self._show_lyrics(lyrics, synced)
+
+    def _show_lyrics(self, lyrics, synced: bool):
+        self._lyrics, self._lyrics_synced = lyrics, synced
         self._lyric_times = [time for time, _ in self._lyrics]
         self._lyric_index = -1
         self.lyricsChanged.emit()
@@ -467,7 +491,7 @@ class Player(QObject):
         if self._podcast and not start_ms:
             start_ms = self._episodes.resume_at(track.path)
         self._episode_saved, self._episode_done = start_ms, False
-        url = QUrl.fromLocalFile(track.path)
+        url = media_url(track.path)  # el archivo o, si es de Navidrome, su stream
         if start_ms and self._media.source() == url:
             # Qt ignora la misma fuente y no avisaría al cargar: la búsqueda pendiente no llegaría
             self._media.setSource(QUrl())
@@ -602,6 +626,7 @@ class Player(QObject):
     # Álbumes y playlists: `key` es la clave de uno u otro
     @Slot(str)
     def playAlbum(self, key: str):
+        self._playlists.refreshSmart(key)  # una inteligente, con lo último
         self.playAlbumFrom(key, -1)
 
     @Slot(str, int)
@@ -623,6 +648,7 @@ class Player(QObject):
 
     @Slot(str)
     def shuffleAlbum(self, key: str):
+        self._playlists.refreshSmart(key)
         indices = self._context_indices(key)
         if indices:
             self._set_shuffle(True)
@@ -688,8 +714,21 @@ class Player(QObject):
     def _remove_folder(self, folder: str):
         """Quita las canciones de una carpeta que dejó la biblioteca (salvo las de otra que siga)."""
         others = self._library.folders
-        self._remove_rows([i for i, p in enumerate(self._model.paths())
-                           if Library.contains(folder, p) and not any(Library.contains(f, p) for f in others)])
+        self._remove_rows([i for i, p in enumerate(self._model.paths()) if not is_remote(p)
+                           and Library.contains(folder, p) and not any(Library.contains(f, p) for f in others)])
+
+    def _on_server_songs(self, tracks: list):
+        """Sincronizó Navidrome: entran las nuevas, se actualizan las cambiadas y salen las que ya no están."""
+        server = {t.path: t for t in tracks}
+        if server:  # un servidor que de pronto responde vacío no vacía la lista
+            self._remove_rows([i for i, p in enumerate(self._model.paths()) if is_remote(p) and p not in server])
+        self._model.replace({i: server[p] for i, p in enumerate(self._model.paths())
+                             if p in server and self._model.at(i) != server[p]})
+        have = set(self._model.paths())
+        self._add_tracks([t for t in tracks if t.path not in have])
+
+    def _remove_server_songs(self):
+        self._remove_rows([i for i, p in enumerate(self._model.paths()) if is_remote(p)])
 
     @Slot(int)
     def removeAt(self, i: int):
@@ -697,9 +736,10 @@ class Player(QObject):
 
     @Slot()
     def clear(self):
-        """Vacía la biblioteca: también olvida las carpetas (si no, el escaneo la volvería a llenar)."""
+        """Vacía la biblioteca: también olvida las carpetas y el servidor (si no, la volverían a llenar)."""
         for folder in list(self._library.folders):
             self._library.removeFolder(folder)
+        self._navidrome.forget()
         self._unload()
         self._set_album_key("")
         self._up_next.clear()
@@ -726,7 +766,10 @@ class Player(QObject):
         except ValueError:
             paths = []
         # Sin abrir cada archivo: ~50 ms en vez de ~1 s con 1500 canciones
-        self._model.append([t for t in map(self._tags.read, paths) if t is not None])
+        self._navidrome.load()  # las del servidor, de lo que se guardó en la última sincronización
+        self._model.append([t for t in (self._navidrome.track(p) if is_remote(p) else self._tags.read(p)
+                                        for p in paths) if t is not None])
+        self._tags.retain(other_profiles_paths())  # que cambiar de perfil no vuelva a abrir sus archivos
         self._tags.save()
         self._album_key = s.value("album", "", type=str)
         index = s.value("index", -1, type=int)
@@ -752,6 +795,15 @@ class Player(QObject):
         self.modeChanged.emit()
         self.volumeChanged.emit()
 
+    def _library_lookup(self) -> dict:
+        """Ruta -> (fila en la lista, URL de la carátula)."""
+        return {t.path: (i, self._model.cover_url(t))
+                for i, t in enumerate(self._model.at(i) for i in range(len(self._model)))}
+
+    def uncached(self, paths) -> int:
+        """Canciones de esas que aún no están en la caché de etiquetas."""
+        return self._tags.missing(paths)
+
     def reload_profile(self):
         """Otro perfil (ya activo): suelta la lista del anterior y carga la suya, en pausa.
         Lo del anterior ya se guardó con `save()`."""
@@ -760,11 +812,14 @@ class Player(QObject):
         self._up_next.clear()
         self._model.clear()
         self._restore_profile(startup=False)
+        self._stats.profile_changed()  # la que sonaba ya se guardó (en _unload) para el anterior
+        self._playlists.profile_changed()
         self.applyGain()  # balance y ReplayGain del perfil nuevo
         self.modeChanged.emit()
         self.volumeChanged.emit()
         self.queueChanged.emit()
         self._library.reload()
+        self._navidrome.sync()
 
     @Slot()
     def save(self):

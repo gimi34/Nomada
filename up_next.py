@@ -32,7 +32,7 @@ class UpNext(QObject):
         return list(self._rows)
 
     def set_rows(self, rows: list[int]):
-        self._rows = [r for r in rows if 0 <= r < len(self._model)]
+        self._rows = [r for r in rows if isinstance(r, int) and 0 <= r < len(self._model)]
         self.changed.emit()
 
     def removed(self, gone: list[int]):
@@ -79,7 +79,7 @@ class UpNext(QObject):
         items = []
         for row in self._rows:
             t = self._model.at(row)
-            items.append({"row": row, "title": t.title, "artist": t.artist, "duration": t.duration,
+            items.append({"row": row, "path": t.path, "title": t.title, "artist": t.artist, "duration": t.duration,
                           "cover": self._model.cover_url(t)})
         return items
 
