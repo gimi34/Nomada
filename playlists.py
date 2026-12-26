@@ -157,7 +157,8 @@ class Playlists(QObject):
             self._smart_stale.discard(key)
             self._bump()
 
-    def _created_at(self, path: str) -> float:
+    def created_at(self, path: str) -> float:
+        """Cuándo llegó el archivo (la primera vez se pregunta al disco; luego, de memoria)."""
         if path not in self._created and is_remote(path):
             self._created[path] = server_created_at(path)
         if path not in self._created:
@@ -171,7 +172,7 @@ class Playlists(QObject):
     def _build_smart(self, sid: str) -> list[str]:
         paths = self._model.paths()
         if sid == "recent":
-            return sorted(paths, key=self._created_at, reverse=True)[:SMART_SIZE]
+            return sorted(paths, key=self.created_at, reverse=True)[:SMART_SIZE]
         counts = self._stats.play_counts() if self._stats is not None else {}
         if sid == "never":
             return [p for p in paths if p not in counts]

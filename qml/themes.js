@@ -42,6 +42,8 @@ var list = [
     { key: "lemon",      name: "Limón",             window: "#17160c", surface: "#292819", secondary: "#44432c", accent: "#f2e85f", text: "#f3f2e8" },
     { key: "olive",      name: "Oliva",             window: "#16170c", surface: "#282919", secondary: "#42442c", accent: "#b4bc62", text: "#f2f3e8" },
     { key: "moss",       name: "Musgo",             window: "#11170c", surface: "#202919", secondary: "#36442c", accent: "#8eb96e", text: "#ecf3e8" },
+    // A juego con la portada en vinilo: cartón oscuro, papel envejecido y la etiqueta naranja de un sello
+    { key: "turntable",  name: "Tocadiscos",        window: "#17120d", surface: "#241c14", secondary: "#3e3023", accent: "#e0923a", text: "#f1e6d2" },
 
     // Temas claros
     { key: "white",      name: "Blanco puro",       window: "#ffffff", surface: "#f5f5f5", secondary: "#e8e8e8", accent: "#ff7a1a", text: "#202020" },
@@ -56,7 +58,9 @@ var list = [
     { key: "aqua",       name: "Aguamarina",        window: "#f0f9f9", surface: "#e0f0f0", secondary: "#c8dfe0", accent: "#209397", text: "#1e3738" },
     { key: "butter",     name: "Mantequilla",       window: "#f9f7f0", surface: "#f0ece0", secondary: "#e0dac8", accent: "#b38c19", text: "#38321e" },
     { key: "sage",       name: "Salvia",            window: "#f2f9f0", surface: "#e3f0e0", secondary: "#cce0c8", accent: "#598650", text: "#23381e" },
-    { key: "blush",      name: "Rubor",             window: "#f9f0f3", surface: "#f0e0e5", secondary: "#e0c8d0", accent: "#c24770", text: "#381e27" }
+    { key: "blush",      name: "Rubor",             window: "#f9f0f3", surface: "#f0e0e5", secondary: "#e0c8d0", accent: "#c24770", text: "#381e27" },
+    // A juego con la portada en CD: plateado, y el violeta del reflejo tornasol como acento
+    { key: "compactdisc", name: "Disco compacto",   window: "#e7eaef", surface: "#f5f6f8", secondary: "#cdd2db", accent: "#6a58e8", text: "#1b1f27" }
 ]
 
 // Los que se ven en Configuración sin abrir «Todos los temas» (más Dinámico y Sistema)

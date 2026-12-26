@@ -184,6 +184,10 @@ ApplicationWindow {
         playlistDialog.pendingPaths = paths || []
         playlistDialog.open()
     }
+    // Información técnica de una canción (desde su menú); sin `path`, la que suena
+    function openTrackInfo(path) {
+        infoDialog.openFor(path || "")
+    }
     readonly property alias trackMenu: trackMenu
     readonly property alias spectrumWindow: spectrumWindow
 
@@ -306,7 +310,7 @@ ApplicationWindow {
     Shortcut { sequence: "Ctrl+P"; onActivated: win.showPlaylist("") }
     Shortcut { sequence: "Ctrl+Shift+P"; onActivated: sideMenu.openProfiles() }
     Shortcut { sequence: "Ctrl+Q"; onActivated: queuePanel.visible ? queuePanel.close() : queuePanel.open() }
-    Shortcut { sequence: "Ctrl+I"; onActivated: if (player.currentIndex >= 0) infoDialog.open() }
+    Shortcut { sequence: "Ctrl+I"; onActivated: if (player.currentIndex >= 0) infoDialog.openFor("") }
     Shortcut { sequence: "Ctrl+,"; onActivated: win.view = win.view === win.viewSettings ? win.previousView : win.viewSettings }
     Shortcut { sequence: "Escape"; enabled: win.view > win.viewLyrics && !win.playerFull; onActivated: win.goBack() }
     // `win.active`: con el foco en el mini (ventana hija) no deben actuar
@@ -383,7 +387,7 @@ ApplicationWindow {
             sideReserve: sideLyrics.shown ? sideLyrics.width : 0
             controlsHidden: win.controlsHidden
             menuOpen: sideMenu.visible
-            onInfoRequested: infoDialog.open()
+            onInfoRequested: infoDialog.openFor("")
             onQueueRequested: queuePanel.open()
             lyricsShown: win.playerFull ? sideLyrics.shown : win.view === win.viewLyrics
             onLyricsToggled: win.toggleLyrics()

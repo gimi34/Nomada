@@ -27,6 +27,12 @@ THEMES = _read_themes()
 # nombre -> (valor por defecto, valores permitidos)
 OPTIONS = {
     "theme": ("orange", (*THEMES, "dynamic", "system")),
+    "coverStyle": ("square", ("square", "vinyl", "cd")),  # portada: cuadrada, como un vinilo o como un CD
+    # «Colores a juego»: el tema de cada estilo de portada, para recuperarlo al volver a él. El de la portada
+    # cuadrada se llama así por compatibilidad (antes solo se guardaba ese).
+    "themeBeforeDisc": ("orange", (*THEMES, "dynamic", "system")),
+    "themeVinyl": ("turntable", (*THEMES, "dynamic", "system")),
+    "themeCd": ("compactdisc", (*THEMES, "dynamic", "system")),
     "lyricsSize": ("large", ("small", "medium", "large", "xlarge")),
     "lyricsAlign": ("center", ("left", "center", "right")),
     "lyricsAnchor": ("center", ("top", "center", "bottom")),
@@ -53,7 +59,13 @@ FLAGS = {
     "fullLyrics": True,    # la letra a la derecha de la portada, si la canción tiene
     "fullAutoHide": True,  # mientras suena, ocultar controles y cursor tras unos segundos sin mover el ratón
     "closeToTray": True,   # cerrar la ventana la deja en la bandeja del sistema (la música sigue)
+    "discColors": True,    # con la portada en vinilo o CD, el tema a juego (Tocadiscos o Disco compacto)
+    "discSpin": True,      # el vinilo o el CD giran mientras suena
+    "discAnimation": False,  # al abrir un álbum, la caja o la funda se abren poco a poco (si no, al instante)
 }
+
+DISC_THEMES = {"vinyl": "turntable", "cd": "compactdisc"}  # estilo de portada -> su tema a juego
+STYLE_THEME = {"square": "themeBeforeDisc", "vinyl": "themeVinyl", "cd": "themeCd"}  # dónde se guarda el de cada uno
 
 # En los perfiles de tipo Podcast cambian estos valores por defecto: una interfaz más sencilla
 PODCAST_DEFAULTS = {"showLyrics": False, "visualizer": False}  # «Álbumes» es Temporadas: se ve
@@ -68,8 +80,12 @@ def _store(name: str) -> QSettings:
 def _flag(name: str, notify: Signal):
     def setter(self, value):
         if bool(value) != self._values[name]:
+            if name == "discColors":
+                self._remember_theme()
             self._values[name] = bool(value)
             _store(name).setValue(name, bool(value))
+            if name == "discColors":
+                self._match_disc_theme()
             self.changed.emit()
 
     return Property(bool, lambda self: self._values[name], setter, notify=notify)
@@ -111,11 +127,34 @@ class AppSettings(QObject):
 
     def _set(self, name: str, value: str):
         if value in OPTIONS[name][1] and value != self._values[name]:
+            if name == "coverStyle":
+                self._remember_theme()  # el del estilo que se deja
             self._values[name] = value
             _store(name).setValue(name, value)
             if name == "theme":
                 self._apply_theme()
+                self._remember_theme()
+            elif name == "coverStyle":
+                self._match_disc_theme()
             self.changed.emit()
+
+    def _theme_slot(self) -> str:
+        """Dónde se guarda el tema del estilo actual. Sin «Colores a juego», uno para todos (el de la cuadrada)."""
+        return STYLE_THEME[self._values["coverStyle"] if self._values["discColors"] else "square"]
+
+    def _remember_theme(self):
+        slot, theme = self._theme_slot(), self._values["theme"]
+        if self._values[slot] != theme:
+            self._values[slot] = theme
+            _store(slot).setValue(slot, theme)
+
+    def _match_disc_theme(self):
+        """«Colores a juego»: cada estilo de portada tiene su tema. El vinilo empieza con Tocadiscos y el CD con
+        Disco compacto; si se elige otro con ese estilo, se queda para él, y al volver a un estilo vuelve el
+        suyo. Al apagarlo, el de la portada cuadrada para todos."""
+        theme = self._values[self._theme_slot()]
+        if theme != self._values["theme"]:
+            self._set("theme", theme)
 
     def _apply_theme(self):
         # "dynamic" es oscuro; los de themes.js, según su fondo; "system" sigue el modo de Windows.
@@ -125,6 +164,10 @@ class AppSettings(QObject):
         QGuiApplication.styleHints().setColorScheme(scheme)
 
     theme = _option("theme", changed)
+    coverStyle = _option("coverStyle", changed)
+    discColors = _flag("discColors", changed)
+    discSpin = _flag("discSpin", changed)
+    discAnimation = _flag("discAnimation", changed)
     lyricsSize = _option("lyricsSize", changed)
     lyricsAlign = _option("lyricsAlign", changed)
     lyricsAnchor = _option("lyricsAnchor", changed)

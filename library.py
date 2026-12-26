@@ -5,6 +5,7 @@ pasaría con creces de los 50 ms que puede bloquearse la interfaz.
 """
 import json
 import os
+import time
 from pathlib import Path
 
 from PySide6.QtCore import QFileSystemWatcher, QObject, QRunnable, QThreadPool, QTimer, Property, Signal, Slot
@@ -77,6 +78,8 @@ class Library(QObject):
     found = Signal(list)          # Track nuevos
     missing = Signal(list)        # claves (`path_key`) de canciones borradas del disco
     folderRemoved = Signal(str)   # carpeta que se quitó: sus canciones salen de la lista
+    # Al terminar cada escaneo: cuántas canciones entraron y cuántas salieron (para avisarlo)
+    scanFinished = Signal(int, int, arguments=["added", "removed"])
     _done = Signal(int, object, object, object)  # desde el hilo del escaneo (en cola)
 
     def __init__(self, known_paths, parent=None):
@@ -87,6 +90,7 @@ class Library(QObject):
         self._generation = 0  # sube al cambiar de perfil: el escaneo que siga en marcha se descarta
         self._scanning = False
         self._again = False
+        self._last_scan = 0.0  # time.monotonic() del último escaneo terminado
         self._watcher = QFileSystemWatcher(self)
         self._watcher.directoryChanged.connect(lambda _path: self._rescan_timer.start())
         self._rescan_timer = QTimer(self, singleShot=True, interval=RESCAN_DELAY_MS)
@@ -145,6 +149,18 @@ class Library(QObject):
             self.folderRemoved.emit(path)
             self.rescan()
 
+    def disk_changed(self):
+        """Aviso de fuera de que algo cambió (en Android, el índice de música del sistema: ve lo que
+        copia el PC por USB o guardan otras apps, que el vigilante de carpetas no siempre ve).
+        Se espera un poco, como con el vigilante: los avisos llegan en ráfagas mientras se copia."""
+        if self._folders:
+            self._rescan_timer.start()
+
+    def rescan_if_stale(self, max_age_s: float):
+        """Escanea si el último escaneo tiene más de `max_age_s` segundos (al volver a la app)."""
+        if self._folders and not self._scanning and time.monotonic() - self._last_scan > max_age_s:
+            self.rescan()
+
     @Slot()
     def rescan(self):
         if self._folders is None:
@@ -169,6 +185,8 @@ class Library(QObject):
                 self.missing.emit(missing)
             if tracks:
                 self.found.emit(tracks)
+            self._last_scan = time.monotonic()
+            self.scanFinished.emit(len(tracks), len(missing))
         self._scanning = False
         self.scanningChanged.emit()
         if self._again:

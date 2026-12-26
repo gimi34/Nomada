@@ -17,6 +17,10 @@ Item {
     readonly property bool unsortedOpen: openKey === "unsorted"
     // Perfil Podcast: temporadas en vez de álbumes
     readonly property bool podcast: player.albums.podcast
+    // Portada en vinilo o CD: la cuadrícula con fundas o cajas; el álbum abierto, su contraportada (no en
+    // Podcast, que necesita el progreso de cada episodio, ni en «Sin clasificar», que no es un disco)
+    readonly property bool discStyle: appSettings.coverStyle !== "square"
+    readonly property bool backView: discStyle && !podcast && !unsortedOpen
 
     // Episodios de una temporada sin terminar, y el siguiente (para «vas en…»)
     function pending(key) {
@@ -31,6 +35,8 @@ Item {
 
     // Si el álbum abierto desaparece (se quitaron sus canciones o se cambió de perfil), volver a la
     // cuadrícula. Después, no dentro del cambio: `info` depende de `openKey` (bucle de bindings).
+    // Al abrir un álbum: la portada se da la vuelta, o el disco sale de su funda
+    onOpenKeyChanged: if (openKey) Qt.callLater(() => backView ? (backLoader.item && backLoader.item.open()) : sleeve.open())
     onInfoChanged: if (openKey && info.key === undefined) Qt.callLater(() => { if (view.info.key === undefined) view.openKey = "" })
 
     // ------------------------------------------------------------ cuadrícula
@@ -80,17 +86,19 @@ Item {
                     width: parent.width
                     height: width
 
-                    CoverArt {
-                        anchors.fill: parent
+                    // Cuadrada, o la funda (la caja) con el disco asomando: sale un poco más al pasar
+                    // el ratón y gira si el álbum está sonando
+                    AlbumSleeve {
+                        id: tile
+                        size: view.discStyle ? parent.width * 0.8 : parent.width
+                        y: (parent.height - size) / 2
+                        out: hover.hovered ? 0.55 : 0.36
                         source: card.model.cover
-                        radius: 8
-                        glyphSize: width / 3
-                        decodeSize: 320
+                        spinning: card.playingThis && player.playing
                     }
                     RoundButton {
-                        anchors.right: parent.right
-                        anchors.bottom: parent.bottom
-                        anchors.margins: 8
+                        x: tile.x + tile.size - width - 8
+                        y: tile.y + tile.size - height - 8
                         implicitWidth: 44
                         implicitHeight: 44
                         visible: hover.hovered || card.playingThis
@@ -156,10 +164,64 @@ Item {
             : "Se busca en el nombre del álbum, el artista y los títulos de sus canciones."
     }
 
+    // ---------------------------------------------------- detalle: contraportada
+    ColumnLayout {
+        anchors.fill: parent
+        visible: view.openKey !== "" && view.backView
+        spacing: 0
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: 16
+            Layout.rightMargin: 28
+            spacing: 8
+            IconButton {
+                glyph: "\uE72B"
+                tip: "Volver a álbumes"
+                onClicked: view.openKey = ""
+            }
+            Item { Layout.fillWidth: true }
+            Button {
+                text: "Reproducir"
+                highlighted: true
+                onClicked: player.playAlbum(view.openKey)
+            }
+            Button {
+                text: "Aleatorio"
+                onClicked: player.shuffleAlbum(view.openKey)
+            }
+        }
+
+        Loader {
+            id: backLoader
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.margins: 28
+            Layout.topMargin: 12
+            active: view.backView && view.openKey !== ""
+            sourceComponent: BackCover {
+                readonly property bool playingThis: player.albumKey === view.openKey
+                source: view.info.cover ?? ""
+                kicker: "Álbum"
+                title: view.info.title ?? ""
+                artist: view.info.artist ?? ""
+                details: Util.join([view.info.year, Util.songs(view.info.count ?? 0), Util.minutes(view.info.duration ?? 0)])
+                tracks: {
+                    player.albums.revision
+                    return view.openKey ? player.albums.tracks(view.openKey) : []
+                }
+                spinning: playingThis && player.playing
+                onTrackActivated: (track) => player.playAlbumFrom(view.openKey, track.index)
+                onDiscClicked: playingThis ? player.togglePlay() : player.playAlbum(view.openKey)
+                Component.onCompleted: open()
+            }
+        }
+    }
+
     // --------------------------------------------------------------- detalle
     ColumnLayout {
         anchors.fill: parent
-        visible: view.openKey !== ""
+        visible: view.openKey !== "" && !view.backView
         spacing: 0
 
         IconButton {
@@ -176,15 +238,13 @@ Item {
             Layout.bottomMargin: 16
             spacing: 24
 
-            CoverArt {
-                Layout.preferredWidth: 160
+            // Cuadrada, o el disco que sale de su funda o de su caja (Configuración → Apariencia)
+            AlbumSleeve {
+                id: sleeve
+                Layout.preferredWidth: implicitWidth
                 Layout.preferredHeight: 160
                 source: view.info.cover ?? ""
-                radius: 8
-                glyphSize: 48
-                decodeSize: 320
-                // Carga directa: en modo asíncrono esta carátula a veces no llegaba a mostrarse
-                asynchronous: false
+                spinning: player.playing && player.albumKey === view.openKey && view.openKey !== ""
             }
 
             ColumnLayout {

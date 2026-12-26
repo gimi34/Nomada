@@ -25,10 +25,13 @@ LIBRARY_KEYS = ("folders", "navidrome", "playlist", "index", "position", "album"
 SETTING_KEYS = (
     # reproducción
     "shuffle", "repeat", "crossfade", "replayGain", "resumePosition", "autoplay",
-    # ecualizador y balance
+    # ecualizadores, crossfeed, limitador y balance
     "eq/enabled", "eq/preamp", "eq/gains", "balance",
-    # tema, visualizador y letra
-    "theme", "visualizer", "visualizerTheme", "lyricsSize", "lyricsAlign", "lyricsAnchor",
+    "peq/enabled", "peq/preamp", "peq/bands",
+    "crossfeed/enabled", "crossfeed/level", "crossfeed/cutoff",
+    "limiter/enabled", "limiter/ceiling", "limiter/threshold", "limiter/release",
+    # tema, portada, visualizador y letra
+    "theme", "coverStyle", "discColors", "discSpin", "discAnimation", "themeBeforeDisc", "themeVinyl", "themeCd", "visualizer", "visualizerTheme", "lyricsSize", "lyricsAlign", "lyricsAnchor",
     # secciones visibles y velocidad (perfiles de tipo Podcast)
     "showAlbums", "showLyrics", "showStats", "showUnsorted", "speed", "seasonsBy",
 )
@@ -151,10 +154,15 @@ def _gains(value) -> str | None:
 def clean_settings(raw) -> dict:
     """Solo los ajustes conocidos, con su tipo y dentro de sus valores. Lo demás se descarta:
     así un archivo importado (o editado a mano) no puede dejar el perfil en un estado raro."""
-    from settings import FLAGS, OPTIONS  # aquí: settings importa este módulo
+    from crossfeed import Crossfeed  # aquí: estos módulos importan este
+    from limiter import Limiter
+    from parametric import clean_bands, clean_preamp
+    from settings import FLAGS, OPTIONS
 
     if not isinstance(raw, dict):
         return {}
+    limits = {f"{stage.KEY}/{name}": values[1:] for stage in (Crossfeed, Limiter)
+              for name, values in stage.LIMITS.items()}
     out = {}
     for key in SETTING_KEYS:
         if key not in raw:
@@ -162,7 +170,7 @@ def clean_settings(raw) -> dict:
         value = raw[key]
         if key in OPTIONS:
             value = str(value) if str(value) in OPTIONS[key][1] else None
-        elif key in FLAGS or key in ("shuffle", "eq/enabled"):
+        elif key in FLAGS or key in ("shuffle", "eq/enabled", "peq/enabled", "crossfeed/enabled", "limiter/enabled"):
             value = _bool(value)
         elif key == "repeat":
             value = _number(value, 0, 2)
@@ -173,6 +181,12 @@ def clean_settings(raw) -> dict:
             value = _number(value, -EQ_LIMIT_DB, EQ_LIMIT_DB)
         elif key == "eq/gains":
             value = _gains(value)
+        elif key == "peq/preamp":
+            value = clean_preamp(value)
+        elif key == "peq/bands":
+            value = json.dumps(clean_bands(value))
+        elif key in limits:
+            value = _number(value, *limits[key])
         else:
             value = None  # clave sin regla: mejor no importarla
         if value is not None:
@@ -257,6 +271,9 @@ class Profiles(QObject):
         QSettings().setValue("profiles/active", pid)
         self._settings.reload()
         self._player.equalizer.reload()
+        self._player.parametric.reload()
+        self._player.crossfeed.reload()
+        self._player.limiter.reload()
         self._player.reload_profile()
         self.changed.emit()
 
@@ -340,6 +357,9 @@ class Profiles(QObject):
         if pid == active_id():
             self._settings.reload()
             self._player.equalizer.reload()
+            self._player.parametric.reload()
+            self._player.crossfeed.reload()
+            self._player.limiter.reload()
             self._player.reload_playback()
         self.changed.emit()
         return True

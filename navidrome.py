@@ -13,14 +13,11 @@ en segundo plano: entran las nuevas, se actualizan las cambiadas y salen las que
 """
 import hashlib
 import json
-import math
 import os
 import re
 import secrets
 import threading
-import urllib.error
-import urllib.parse
-import urllib.request
+import urllib.parse  # urllib.request y urllib.error, al conectar: traen http.client y email (~45 ms al abrir)
 from datetime import datetime
 
 from PySide6.QtCore import QObject, QRunnable, QStandardPaths, QThreadPool, QUrl, Property, Signal, Slot
@@ -78,6 +75,8 @@ def api_url(server: dict, method: str, **params) -> str:
 
 
 def call(server: dict, method: str, **params) -> dict:
+    import urllib.error
+    import urllib.request
     try:
         with urllib.request.urlopen(api_url(server, method, **params), timeout=TIMEOUT_S) as r:
             data = json.load(r)
@@ -203,6 +202,7 @@ def read_cover(path: str) -> bytes | None:
         pass
     if key in _no_cover:
         return None
+    import urllib.request
     try:
         with urllib.request.urlopen(api_url(server, "getCoverArt", id=cover, size=COVER_SIZE),
                                     timeout=COVER_TIMEOUT_S) as r:
@@ -251,15 +251,12 @@ def audio_info(track_: Track) -> dict:
     fmt = _FORMATS.get(suffix, suffix.upper() or "Desconocido")
     if fmt == "AAC" and bits:  # en un M4A, solo ALAC tiene profundidad de bits
         fmt = "ALAC"
-    gain = None
     rg = song.get("replayGain") or {}
-    if rg.get("trackGain") is not None:
-        gain = float(rg["trackGain"])
-        if rg.get("trackPeak"):
-            gain = min(gain, -20 * math.log10(float(rg["trackPeak"])))
+    gain = float(rg["trackGain"]) if rg.get("trackGain") is not None else None
+    peak = float(rg["trackPeak"]) if rg.get("trackPeak") else None
     where = f"Navidrome · {song['path']}" if song.get("path") else f"Navidrome · {_server.get('url', '')}"
     return audio_info_dict(track_, fmt, "", _int(song.get("samplingRate")), bits, _int(song.get("channelCount")),
-                           _int(song.get("bitRate")) * 1000, "", _int(song.get("size")), gain, where, "")
+                           _int(song.get("bitRate")) * 1000, "", _int(song.get("size")), gain, where, "", peak)
 
 
 # ---------------------------------------------------------------- objeto

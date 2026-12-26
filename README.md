@@ -8,8 +8,8 @@ Nómada es un reproductor de música de escritorio hecho con Python, PySide6 y Q
 - **Buscador**: filtra canciones o álbumes mientras escribes, sin importar mayúsculas ni acentos ("cancion" encuentra "Canción").
 - **Carátulas**: muestra las portadas incluidas dentro de los archivos de audio. En las vistas Canciones y Letra, la portada de lo que suena aparece difuminada de fondo.
 - **Letras**: lee archivos `.lrc` junto a la canción o letras incluidas en el archivo. Si están sincronizadas, la línea actual se resalta mientras suena. En la ventana normal, haz clic en la portada del panel de reproducción para ver la letra ahí mismo, y en la miniatura para volver a la portada (en pantalla completa, con el botón de letra o `Ctrl + 3`).
-- **Mini reproductor**: una ventana pequeña que flota sobre las demás (`Ctrl + M`, desde el menú lateral o desde Configuración → Personalización). Tiene portada, aleatorio, anterior, reproducir, siguiente, repetir, favorita y silenciar (con la rueda del ratón encima sube o baja el volumen), y una barra de progreso en la que se puede hacer clic o arrastrar para saltar.
-- **Pantalla completa**: el panel de reproducción en toda la pantalla, con el visualizador de fondo en la parte de abajo (`F11`, el botón de la esquina del panel o el menú lateral; `Esc` para salir). El visualizador se muestra u oculta con el botón de la esquina, y con clic derecho se cambian sus colores. Si la canción tiene letra sincronizada, aparece a la derecha de la portada (una letra sin tiempos no se muestra ahí, como si no tuviera; el botón de letra o `Ctrl + 3` la ocultan), y mientras suena los controles y el cursor se ocultan tras 3 segundos sin mover el ratón y la portada queda centrada (las dos cosas se desactivan en Configuración → Personalización).
+- **Mini reproductor**: una ventana pequeña que flota sobre las demás (`Ctrl + M`, o desde el menú lateral). Tiene portada, aleatorio, anterior, reproducir, siguiente, repetir, favorita y silenciar (con la rueda del ratón encima sube o baja el volumen), y una barra de progreso en la que se puede hacer clic o arrastrar para saltar.
+- **Pantalla completa**: el panel de reproducción en toda la pantalla, con el visualizador de fondo en la parte de abajo (`F11`, el botón de la esquina del panel o el menú lateral; `Esc` para salir). El visualizador se muestra u oculta con el botón de la esquina, y con clic derecho se cambian sus colores. Si la canción tiene letra sincronizada, aparece a la derecha de la portada (una letra sin tiempos no se muestra ahí, como si no tuviera; el botón de letra o `Ctrl + 3` la ocultan), y mientras suena los controles y el cursor se ocultan tras 3 segundos sin mover el ratón y la portada queda centrada (las dos cosas se desactivan en Configuración → General).
 - **Integración con Windows**: las teclas multimedia del teclado controlan Nómada aunque la ventana no esté a la vista, y la canción aparece en el panel de medios de Windows (junto al volumen) con título, artista, carátula y barra de posición.
 - **Navidrome**: conecta Nómada a tu servidor [Navidrome](https://www.navidrome.org/) (o cualquiera compatible con la API de Subsonic) en Configuración → Biblioteca y sus canciones entran en la lista junto a las de tus carpetas, sonando por streaming en calidad original sin descargarlas. Funcionan como las locales: álbumes, búsqueda, favoritas, playlists, cola, estadísticas, crossfade, ecualizador y visualizador; la carátula, la letra (sincronizada si el servidor la tiene) y el ReplayGain vienen del servidor. Al abrir, la lista aparece al momento y se sincroniza en segundo plano (entran las nuevas, salen las borradas). La contraseña no se guarda: solo el token de la API. Cada perfil tiene su propio servidor.
 - **Playlists y favoritas**: playlists con nombre e imagen propia (o un mosaico con las carátulas) y una lista de favoritas. Se importan y exportan como archivos M3U / M3U8 para usarlas en otros reproductores.
@@ -18,22 +18,24 @@ Nómada es un reproductor de música de escritorio hecho con Python, PySide6 y Q
 - **Estadísticas**: minutos escuchados y lo más escuchado (canciones, álbumes y artistas), guardado solo en tu equipo. «Tu resumen» muestra cada mes o cada año: la canción del periodo, lo más escuchado, el día con más música, cuándo escuchas más y la racha más larga.
 - **Historial**: lo que sonó, día por día y con la hora (`Ctrl + H`); doble clic para volver a ponerlo.
 - **Temporizador de apagado**: el botón de la luna en el reproductor (o Configuración → Sonido) pausa la música al cabo de 15 a 90 minutos.
-- **Bandeja del sistema**: el icono de Nómada junto al reloj muestra la ventana, pausa con clic en la rueda y tiene los controles en el clic derecho. Al cerrar la ventana Nómada sigue sonando ahí (se cambia en Configuración → Personalización); para salir, clic derecho → Salir.
+- **Bandeja del sistema**: el icono de Nómada junto al reloj muestra la ventana, pausa con clic en la rueda y tiene los controles en el clic derecho. Al cerrar la ventana Nómada sigue sonando ahí (se cambia en Configuración → General); para salir, clic derecho → Salir.
 - **Información técnica**: formato, códec, calidad, tamaño y ubicación de cada pista.
 - **Modos de reproducción**: aleatorio, repetir todo y repetir una.
 - **Arrastrar y soltar**: suelta archivos o carpetas sobre la ventana para agregarlos.
 - **"Abrir con…"**: acepta archivos pasados por línea de comandos.
-- **Memoria**: guarda al momento la lista, la pista actual, el volumen y los modos de reproducción, así que no se pierde nada aunque la aplicación se cierre de golpe. Opcionalmente (Configuración → Sonido) sigue en el segundo donde se quedó y empieza a sonar sola al abrir.
-- **Perfiles**: «Normal» para música y «Podcast» para programas y grabaciones, cada uno con su biblioteca y sus ajustes. Se cambia sin reiniciar desde el menú lateral (`Ctrl + Shift + P`) o Configuración → Perfiles, donde también se eligen las secciones que muestra cada perfil (Álbumes, Letra, Visualizador, Estadísticas). Se pueden crear perfiles propios (de tipo Música o Podcast, con las carpetas actuales u otra), duplicarlos, renombrarlos, eliminarlos, exportarlos e importarlos como JSON (solo nombre, tipo y ajustes: ni rutas ni listas) y restaurar sus valores. Normal y Podcast se pueden renombrar y restaurar, pero no eliminar. También se elige con qué perfil empieza Nómada (por defecto, el último usado).
+- **Memoria**: guarda al momento la lista, la pista actual, el volumen y los modos de reproducción, así que no se pierde nada aunque la aplicación se cierre de golpe. Opcionalmente (Configuración → General) sigue en el segundo donde se quedó y empieza a sonar sola al abrir.
+- **Perfiles**: «Normal» para música y «Podcast» para programas y grabaciones, cada uno con su biblioteca y sus ajustes. Se cambia sin reiniciar desde el menú lateral (`Ctrl + Shift + P`) o Configuración → Perfiles, donde también se eligen las secciones que muestra cada perfil (Álbumes y Letra). Se pueden crear perfiles propios (de tipo Música o Podcast, con las carpetas actuales u otra), duplicarlos, renombrarlos, eliminarlos, exportarlos e importarlos como JSON (solo nombre, tipo y ajustes: ni rutas ni listas) y restaurar sus valores. Normal y Podcast se pueden renombrar y restaurar, pero no eliminar. En Configuración → General se elige con qué perfil empieza Nómada (por defecto, el último usado).
 - **Podcast**: lista de episodios con su ubicación, progreso y marca de «Escuchado»; cada episodio sigue donde se quedó; velocidad de 0,75x a 2x sin cambiar el tono de la voz; botones para retroceder 15 s y avanzar 30 s. **Temporadas** sin necesitar etiquetas: por defecto, cada carpeta con episodios es una temporada. Como opción (Configuración › Perfiles › Agrupar por), la temporada sale de lo que dice el nombre («T3», «S03E05», «Temporada 3») o de la subcarpeta, y los que no la dicen quedan en «Sin temporada». En los dos modos, «EP.27» ordena los episodios y «Mover a temporada…» asigna una a mano (Nómada lo recuerda sin tocar el archivo). Cada temporada tiene «Continuar», que sigue por el primer episodio sin terminar.
-- **Configuración**: página propia con cinco pestañas:
-  - **Personalización**: tema de la aplicación, visualizador y mini reproductor (botón para abrirlo), pantalla completa (letra junto a la portada y ocultar los controles) y bandeja del sistema (seguir en ella al cerrar).
-  - **Sonido**: dispositivo de salida (audífonos, bocinas, monitor… o el predeterminado de Windows), ecualizador de 24 bandas, crossfade, volumen igualado (ReplayGain o análisis propio), balance, temporizador de apagado, medidor de intensidad de los canales y calidad del audio que suena.
-  - **Biblioteca**: carpetas de música que Nómada revisa al abrirse.
-  - **Letras**: tamaño, alineación y posición de la letra, con vista previa.
-  - **Perfiles**: cambiar, crear, duplicar, renombrar, exportar, importar, restaurar y eliminar perfiles; el perfil al abrir y las secciones que muestra cada uno.
+- **Configuración**: página propia con seis pestañas; cada ajuste está en un solo sitio:
+  - **General**: al abrir (perfil con el que empieza, continuar donde se quedó, reproducir sola) y ventana (seguir en la bandeja al cerrar; en pantalla completa, letra junto a la portada y ocultar los controles), con los atajos del mini reproductor, la pantalla completa y el visualizador.
+  - **Apariencia**: tema, estilo de portada (cuadrada, vinilo o CD, con colores a juego, giro del disco y animación al abrir), visualizador (mostrarlo y sus colores) y letra (tamaño, alineación y posición, con vista previa).
+  - **Reproducción**: crossfade (o velocidad, en Podcast), volumen igualado (ReplayGain o análisis propio), balance y temporizador de apagado.
+  - **Sonido**: dispositivo de salida (audífonos, bocinas, monitor… o el predeterminado de Windows), ecualizador de 24 bandas, ecualizador paramétrico (corrige tus audífonos: busca tu modelo entre las 8850 mediciones de [AutoEQ](https://github.com/jaakkopasanen/AutoEq) que trae incluidas; con presets, e importa y exporta archivos de Equalizer APO), crossfeed para auriculares, limitador True Peak y lo que suena (calidad del audio e intensidad de los canales).
+  - **Biblioteca**: carpetas de música, servidor Navidrome, estadísticas de escucha (guardarlas y mostrarlas en el menú) y vaciar la biblioteca.
+  - **Perfiles**: cambiar, crear, duplicar, renombrar, exportar, importar, restaurar y eliminar perfiles, y las secciones que muestra cada uno.
+- **Vinilo o CD**: en Configuración → Apariencia → Portada, toda la música puede verse como vinilos o como CD (o con la portada cuadrada de siempre). En el panel de reproducción, la pantalla completa y el mini reproductor, la portada es un vinilo (la portada como etiqueta central, con surcos y brillo) o un CD (impresa en el disco, con el centro transparente y el reflejo tornasol); gira mientras suena y frena poco a poco al pausar. El vinilo lleva el brazo del tocadiscos: se apoya al reproducir, avanza hacia el centro a medida que avanza la canción y se levanta al pausar (en el mini reproductor, solo el disco). En la lista de Canciones cada miniatura es un disco pequeño, y el de la que suena gira. Álbumes y playlists se ven como fundas de vinilo o cajas de CD con el disco asomando (sale un poco más al pasar el ratón y gira si suena). Al abrir uno, el estuche se abre como un libro: la tapa gira sobre la bisagra y queda a la izquierda con la portada en grande, y a la derecha está el interior con las canciones impresas sobre la portada difuminada: en el vinilo (funda doble), en Lado A y Lado B repartidas por duración, con la marca redonda del disco; en el CD (caja abierta, con el librillo en la tapa), numeradas, con los lomos del color del tema a los lados. El disco sale por la derecha (un clic en él reproduce o pausa); al tocar la portada, el disco vuelve a entrar y el estuche se cierra (queda cerrado en el centro; otro toque lo abre). Los álbumes de varios discos (según el número de disco de las etiquetas) se imprimen por disco: «Disco 1», «Disco 2» en el CD, y Lados A y B, C y D en el vinilo. Por defecto el estuche aparece abierto al instante; con «Animar al abrir», la caja o la funda se abren poco a poco y el disco sale despacio, y cada canción se reproduce con doble clic y tiene su menú con el clic derecho. En Podcast y en «Sin clasificar» se mantiene la lista normal. Con «Colores a juego», cada estilo recuerda su tema: el vinilo empieza con Tocadiscos (cartón y papel envejecido) y el CD con Disco compacto (plateado y violeta tornasol), pero si eliges otro tema con ese estilo se queda para él; al volver a la portada cuadrada vuelve el tuyo. Cada perfil guarda su estilo.
 - **Pantalla de carga**: al abrir muestra el logo mientras lee la biblioteca, y se cierra sola en cuanto aparece la ventana.
-- **Temas**: 45 temas (32 oscuros y 13 claros, definidos en `qml/themes.js`); en Configuración se ven unos pocos y el resto en «Todos los temas». Además, "Sistema", que sigue el modo claro u oscuro y el color de acento de Windows, y "Dinámico", que toma de la portada que suena el tono del fondo (el que más superficie ocupa) y el acento (su color vivo); una portada en blanco y negro da un tema gris.
+- **Temas**: 47 temas (33 oscuros y 14 claros, definidos en `qml/themes.js`); en Configuración se ven unos pocos y el resto en «Todos los temas». Además, "Sistema", que sigue el modo claro u oscuro y el color de acento de Windows, y "Dinámico", que toma de la portada que suena el tono del fondo (el que más superficie ocupa) y el acento (su color vivo); una portada en blanco y negro da un tema gris.
 
 Formatos admitidos: MP3, FLAC, OGG, OGA, Opus, M4A, MP4, AAC, WAV, WMA y AIFF.
 
@@ -42,9 +44,9 @@ Formatos admitidos: MP3, FLAC, OGG, OGA, Opus, M4A, MP4, AAC, WAV, WMA y AIFF.
 ### 1.3.0
 **Sonido**
 - Ecualizador gráfico de 24 bandas con preamplificación y presets (Rock, Pop, Voces, Electrónica, Acústica, Volumen bajo de noche…).
-- Visualizador: analizador de espectro de 32 bandas al estilo de la pantalla fluorescente de un minicomponente de los 90, con marcas de pico, en un panel al pie de Canciones, Álbumes y Letra (arrastra su borde para cambiar la altura; se oculta en Configuración → Personalización).
+- Visualizador: analizador de espectro de 32 bandas al estilo de la pantalla fluorescente de un minicomponente de los 90, con marcas de pico, en un panel al pie de Canciones, Álbumes y Letra (arrastra su borde para cambiar la altura; se oculta en Configuración → Apariencia).
   También se abre en su propia ventana (Ctrl+5 o doble clic sobre él): se puede llevar a otro monitor, agrandar, dejar siempre visible o poner a pantalla completa (F11 o doble clic).
-  Ocho combinaciones de colores, todas en tres zonas como un medidor LED (Fluorescente, Fósforo, LED, Semáforo —verde, amarillo y rojo en el límite—, Hielo, Atardecer, Aguja de VU y «Del tema», que sigue al color de la app o de la portada): en Configuración → Personalización, con el clic derecho sobre el visualizador o con la tecla C en su ventana.
+  Ocho combinaciones de colores, todas en tres zonas como un medidor LED (Fluorescente, Fósforo, LED, Semáforo —verde, amarillo y rojo en el límite—, Hielo, Atardecer, Aguja de VU y «Del tema», que sigue al color de la app o de la portada): en Configuración → Apariencia, con el clic derecho sobre el visualizador o con la tecla C en su ventana.
 - Fundido entre canciones (crossfade) de 2 a 12 segundos, o **al ritmo**: iguala el tempo de las dos canciones y hace coincidir sus compases.
 - Volumen igualado entre canciones: usa las etiquetas ReplayGain y, en las que no las tienen, Nómada puede analizar el volumen de toda la biblioteca.
 - Balance entre los canales izquierdo y derecho.
@@ -184,7 +186,7 @@ Con el entorno instalado (ver arriba) y [Inno Setup 6](https://jrsoftware.org/is
 
    ```powershell
    python -m pip install pyinstaller
-   python -m PyInstaller --noconfirm --clean --name Nomada --windowed --add-data "qml;qml" main.py
+   python -m PyInstaller --noconfirm --clean --name Nomada --windowed --add-data "qml;qml" --add-data "autoeq.txt;." main.py
    ```
 
    No añadas `--icon`: incrustar el icono en el `.exe` cambia su huella y el Control inteligente de aplicaciones de Windows lo bloquea. El logo llega igual a la ventana (lo pone la app al arrancar) y a los accesos directos (el instalador copia `iconos\nomada.ico` y los apunta a él).
@@ -214,11 +216,18 @@ covers.py          Proveedor de carátulas para QML (image://cover/…)
 levels.py          Medidor de intensidad de los canales izquierdo y derecho
 spectrum.py        Analizador de espectro de 32 bandas para el visualizador
 audio_engine.py    Salida de audio en su propio hilo (volumen, dispositivo, pausa, búsqueda)
-equalizer.py       Ecualizador de 24 bandas
+equalizer.py       Ecualizador de 24 bandas y el filtro de audio de los dos ecualizadores
+parametric.py      Ecualizador paramétrico: filtros, presets y archivos de Equalizer APO / AutoEQ
+autoeq.py          Búsqueda en los perfiles de audífonos incluidos (autoeq.txt, de AutoEQ, licencia MIT)
+update_autoeq.py   Actualiza autoeq.txt con los perfiles nuevos de AutoEQ (necesita git e internet)
+crossfeed.py       Crossfeed para auriculares
+stage.py           Lo común del crossfeed y el limitador: interruptor, controles y guardado en el perfil
+limiter.py         Limitador True Peak, el último de la cadena de audio
 crossfade.py       Fundido entre canciones
 automix.py         Mezcla al ritmo (plan, estirado de tempo, proceso hijo)
 rhythm.py          Detección de tempo, pulsos y compases
 loudness.py        Análisis de volumen (EBU R128) en un proceso aparte
+decoding.py        Decodificar sin Qt cuando la plataforma lo hace (Android: MediaCodec) y cambio de frecuencia
 sleep_timer.py     Temporizador de apagado
 library.py         Carpetas de música: escaneo y vigilancia de cambios
 tag_cache.py       Caché en disco de las etiquetas (arranque rápido)
@@ -235,7 +244,7 @@ seasons.py         Temporadas de los podcasts: por carpeta (por defecto), por no
 tempo.py           Cambio de velocidad sin cambiar el tono (WSOLA), en el hilo de audio
 bench.py           Mide el rendimiento (arranque, buscador, álbumes, medidor) con tu biblioteca
 test_library.py    Pruebas de biblioteca, cola, playlists, favoritas, estadísticas y cachés
-test_audio.py      Pruebas de audio (ReplayGain, crossfade, medidor de volumen)
+test_audio.py      Pruebas de audio (ReplayGain, True Peak, ecualizador paramétrico, crossfeed, limitador, crossfade, medidor de volumen)
 Nomada.iss         Script del instalador (Inno Setup)
 qml/               Interfaz de usuario
 qml/images/        Icono, símbolo y pantalla de carga (recortados de iconos/iconos.jpg)

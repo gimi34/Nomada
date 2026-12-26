@@ -85,7 +85,7 @@ SettingsCard {
             focusPolicy: Qt.NoFocus
             onMoved: band.moved(value)
             Accessible.name: band.label === "Pre" ? "Preamplificador" : "Banda de " + band.label + " Hz"
-            TapHandler { onDoubleTapped: band.reset() }
+            TapHandler { onDoubleTapped: Qt.callLater(band.reset) }
         }
         Label {
             Layout.fillWidth: true

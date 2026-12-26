@@ -256,21 +256,33 @@ def _tag_number(text: str) -> float | None:
     return float(m.group(1)) if m else None
 
 
-def replaygain(audio) -> float | None:
-    """Ganancia de pista en dB (ReplayGain, o R128 en Opus), limitada por el pico para no saturar."""
+REPLAYGAIN_LUFS = -18.0  # referencia de ReplayGain 2.0 (como loudness.REFERENCE_LUFS, sin importar numpy)
+
+
+def _loudness_tags(audio) -> tuple[float | None, float | None]:
+    """(ganancia de pista en dB tal cual la etiqueta, pico lineal) de ReplayGain, o R128 en Opus."""
     try:
         # ID3 "TXXX:replaygain_track_gain", MP4 "----:com.apple.iTunes:replaygain_track_gain", Vorbis "replaygain_track_gain"
         tags = {str(k).rsplit(":", 1)[-1].lower(): _tag_text(v) for k, v in audio.tags.items()}
     except Exception:
-        return None
+        return None, None
     gain = _tag_number(tags.get("replaygain_track_gain", ""))
     if gain is None:
         r128 = _tag_number(tags.get("r128_track_gain", ""))  # Q7.8 respecto a -23 LUFS; ReplayGain usa ~-18
         gain = None if r128 is None else r128 / 256 + 5
-    peak = _tag_number(tags.get("replaygain_track_peak", ""))
+    return gain, _tag_number(tags.get("replaygain_track_peak", ""))
+
+
+def capped_gain(gain: float | None, peak: float | None) -> float | None:
+    """La ganancia, limitada por el pico para no saturar."""
     if gain is not None and peak:
         gain = min(gain, -20 * math.log10(peak))
     return gain
+
+
+def replaygain(audio) -> float | None:
+    """Ganancia de pista en dB (ReplayGain, o R128 en Opus), limitada por el pico para no saturar."""
+    return capped_gain(*_loudness_tags(audio))
 
 
 def _khz(sample_rate: int) -> str:
@@ -307,14 +319,23 @@ def read_audio_info(track: Track) -> dict:
         bitrate = int(size * 8 * 1000 / track.duration)
     mode = getattr(info, "bitrate_mode", None)
     mode = {1: "CBR", 2: "VBR", 3: "ABR"}.get(int(mode), "") if mode is not None else ""
-    gain = replaygain(audio) if audio is not None else None
-    return audio_info_dict(track, fmt, codec, sample_rate, bits, channels, bitrate, mode, size, gain,
-                           os.path.normpath(path), os.path.dirname(os.path.abspath(path)))
+    raw_gain, peak = _loudness_tags(audio) if audio is not None else (None, None)
+    return audio_info_dict(track, fmt, codec, sample_rate, bits, channels, bitrate, mode, size, raw_gain,
+                           os.path.normpath(path), os.path.dirname(os.path.abspath(path)), peak)
+
+
+def _db(value: float, unit: str) -> str:
+    return f"{value:+.1f} {unit}".replace(".", ",")
 
 
 def audio_info_dict(track: Track, fmt: str, codec: str, sample_rate: int, bits: int, channels: int, bitrate: int,
-                    mode: str, size: int, gain: float | None, location: str, folder: str) -> dict:
-    """Lo que muestra «Información» y la etiqueta de calidad (`folder` = "": sin botón para abrirla)."""
+                    mode: str, size: int, raw_gain: float | None, location: str, folder: str,
+                    peak: float | None = None) -> dict:
+    """Lo que muestra «Información» y la etiqueta de calidad (`folder` = "": sin botón para abrirla).
+
+    `raw_gain` y `peak` son los de las etiquetas ReplayGain (ganancia en dB sin limitar, pico lineal):
+    de ellos salen la sonoridad, el pico y la ganancia que se aplica (`gain`, limitada por el pico)."""
+    gain = capped_gain(raw_gain, peak)
     lossless = fmt in _LOSSLESS
     hires = lossless and (bits > 16 or sample_rate > 48000)
     tag = "HI-RES" if hires else "LOSSLESS" if lossless else ""
@@ -343,7 +364,9 @@ def audio_info_dict(track: Track, fmt: str, codec: str, sample_rate: int, bits: 
         ("Calidad", quality),
         ("Bitrate", f"{round(bitrate / 1000)} kbps" + (f" ({mode})" if mode else "") if bitrate else ""),
         ("Canales", channel_text),
-        ("ReplayGain", f"{gain:+.1f} dB".replace(".", ",") if gain is not None else ""),
+        ("ReplayGain", _db(gain, "dB") if gain is not None else ""),
+        ("Sonoridad", _db(REPLAYGAIN_LUFS - raw_gain, "LUFS") if raw_gain is not None else ""),
+        ("Pico", _db(20 * math.log10(peak), "dBFS") if peak else ""),
         ("Duración", _duration(track.duration) if track.duration else ""),
         ("Tamaño", (f"{size / 1_048_576:.1f} MB" if size >= 1_048_576 else f"{size / 1024:.0f} KB") if size else ""),
         ("Ubicación", location),
@@ -353,5 +376,7 @@ def audio_info_dict(track: Track, fmt: str, codec: str, sample_rate: int, bits: 
         "tag": tag,
         "folder": folder,
         "gain": gain,
+        "sampleRate": sample_rate,
+        "bits": bits,
         "rows": [{"label": k, "value": v} for k, v in rows if v],
     }

@@ -118,7 +118,8 @@ Item {
 
         Item { Layout.fillHeight: true; visible: !nowPlaying.coverLyrics }
 
-        CoverArt {
+        // Cuadrada, vinilo o CD (Configuración → Apariencia)
+        DiscCover {
             Layout.alignment: Qt.AlignHCenter
             Layout.preferredWidth: nowPlaying.coverSize
             Layout.preferredHeight: nowPlaying.coverSize

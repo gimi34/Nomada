@@ -5,7 +5,8 @@ import QtQuick.Dialogs
 import "themes.js" as Themes
 import "spectrum_themes.js" as SpectrumThemes
 
-// Página completa de configuración, dividida en pestañas.
+// Página completa de configuración, en pestañas: General, Apariencia, Reproducción, Sonido, Biblioteca
+// y Perfiles. Cada ajuste aparece en un solo sitio.
 Item {
     id: page
 
@@ -13,11 +14,13 @@ Item {
     readonly property color accent: ApplicationWindow.window ? ApplicationWindow.window.accent : "orange"
     readonly property color fg: ApplicationWindow.window ? ApplicationWindow.window.palette.windowText : "white"
 
+    readonly property int soundTab: 3
+
     // El medidor de canales solo trabaja con la pestaña Sonido a la vista
     Binding {
         target: player.meter
         property: "active"
-        value: page.visible && tabs.currentIndex === 1
+        value: page.visible && tabs.currentIndex === page.soundTab
     }
 
     // ------------------------------------------------------------ componentes
@@ -199,6 +202,63 @@ Item {
         }
     }
 
+    // Estilo de portada: la portada que suena dibujada así (quieta), con su nombre
+    component CoverStyleTile: Item {
+        id: ctile
+        property string styleKey
+        property string name
+        readonly property bool selected: appSettings.coverStyle === styleKey
+
+        Layout.fillWidth: true
+        Layout.preferredWidth: 1
+        implicitHeight: cpreview.height + cnameLabel.implicitHeight + 8
+        Accessible.role: Accessible.RadioButton
+        Accessible.name: "Estilo de portada: " + name
+        Accessible.checked: selected
+
+        HoverHandler { id: chover; cursorShape: Qt.PointingHandCursor }
+        TapHandler { onTapped: appSettings.coverStyle = ctile.styleKey }
+
+        Rectangle {
+            id: cpreview
+            width: parent.width
+            height: 132
+            radius: 8
+            color: Qt.rgba(page.fg.r, page.fg.g, page.fg.b, 0.04)
+            border.width: ctile.selected ? 2 : 1
+            border.color: ctile.selected ? page.accent
+                        : chover.hovered ? Qt.rgba(page.fg.r, page.fg.g, page.fg.b, 0.45)
+                        : Qt.rgba(page.fg.r, page.fg.g, page.fg.b, 0.15)
+            DiscCover {
+                anchors.centerIn: parent
+                width: 108
+                height: 108
+                style: ctile.styleKey
+                source: player.coverSource
+                playing: false
+                decodeSize: 216
+            }
+        }
+        Row {
+            anchors.top: cpreview.bottom
+            anchors.topMargin: 8
+            spacing: 4
+            Label {
+                id: cnameLabel
+                text: ctile.name
+                font.pixelSize: 12
+            }
+            Label {
+                visible: ctile.selected
+                text: "\uE73E"  // marca de verificación
+                font.family: iconFont
+                font.pixelSize: 11
+                color: page.accent
+                anchors.verticalCenter: cnameLabel.verticalCenter
+            }
+        }
+    }
+
     // Fila "Nombre  [opción][opción][opción]"
     component ChoiceRow: RowLayout {
         id: choice
@@ -248,15 +308,21 @@ Item {
         TabBar {
             id: tabs
             objectName: "settingsTabs"
+            // En la ventana estrecha se desplaza: con su ancho fijo ensanchaba la página y se cortaba
+            Layout.fillWidth: true
+            Layout.maximumWidth: implicitWidth
+            clip: true
             Layout.leftMargin: 28
+            Layout.rightMargin: 28
             Layout.bottomMargin: 16
             Repeater {
                 model: [
-                    { glyph: "", text: "Personalización" },
-                    { glyph: "", text: "Sonido" },
+                    { glyph: "\uE713", text: "General" },
+                    { glyph: "\uE771", text: "Apariencia" },
+                    { glyph: "\uE768", text: "Reproducción" },
+                    { glyph: "\uE767", text: "Sonido" },
                     { glyph: "\uE8F1", text: "Biblioteca" },
-                    { glyph: "", text: "Letras" },
-                    { glyph: "", text: "Perfiles" },
+                    { glyph: "\uE77B", text: "Perfiles" },
                 ]
                 TabButton {
                     id: tabButton
@@ -286,11 +352,75 @@ Item {
             Layout.fillHeight: true
             currentIndex: tabs.currentIndex
 
-            // ----------------------------------------------------- personalización
+            // ---------------------------------------------------------------- general
+            SettingsPage {
+                SettingsCard {
+                    title: "Al abrir Nómada"
+
+                    SettingRow {
+                        name: "Empezar con el perfil"
+                        hint: "Siempre puedes cambiarlo después desde el menú lateral."
+                        ComboBox {
+                            id: defaultBox
+                            Layout.preferredWidth: 220
+                            model: [{ id: "", name: "El último usado" }, ...profiles.items]
+                            textRole: "name"
+                            valueRole: "id"
+                            currentIndex: { count; return indexOfValue(profiles.defaultProfile) }  // también al cambiar la lista
+                            Accessible.name: "Perfil al abrir Nómada"
+                            onActivated: (index) => {
+                                profiles.defaultProfile = valueAt(index)
+                                currentIndex = Qt.binding(() => { count; return indexOfValue(profiles.defaultProfile) })
+                            }
+                        }
+                    }
+                    SwitchRow {
+                        visible: profiles.activeType !== "podcast"  // en Podcast cada episodio sigue siempre donde se quedó
+                        name: "Continuar donde se quedó"
+                        hint: "La canción sigue desde el segundo en que la dejaste."
+                        settingKey: "resumePosition"
+                    }
+                    SwitchRow {
+                        name: "Reproducir automáticamente"
+                        hint: "La música empieza a sonar sola."
+                        settingKey: "autoplay"
+                    }
+                }
+
+                SettingsCard {
+                    title: "Ventana"
+                    subtitle: "Atajos: Ctrl+M mini reproductor · F11 pantalla completa · Ctrl+5 visualizador en "
+                            + "su ventana. También están en el menú lateral."
+
+                    SwitchRow {
+                        visible: tray.available
+                        name: "Al cerrar, seguir en la bandeja del sistema"
+                        hint: "La música sigue sonando. Para salir del todo: clic derecho en el icono junto al reloj → Salir."
+                        settingKey: "closeToTray"
+                    }
+
+                    GroupLabel { text: "Pantalla completa" }
+                    SwitchRow {
+                        name: "Letra junto a la portada"
+                        hint: appSettings.showLyrics ? "Si la canción tiene letra sincronizada."
+                                                     : "Este perfil oculta la letra (Perfiles → Secciones)."
+                        enabled: appSettings.showLyrics
+                        settingKey: "fullLyrics"
+                    }
+                    SwitchRow {
+                        name: "Ocultar los controles"
+                        hint: "Mientras suena, tras 3 segundos sin mover el ratón."
+                        settingKey: "fullAutoHide"
+                    }
+                }
+            }
+
+            // ------------------------------------------------------------- apariencia
             SettingsPage {
                 SettingsCard {
                     title: "Tema"
-                    subtitle: "Colores de toda la aplicación"
+                    subtitle: "«Dinámico» toma los colores de la portada que suena; «Sistema» sigue el modo y el "
+                            + "color de acento de Windows."
 
                     GridLayout {
                         id: themeGrid
@@ -345,33 +475,53 @@ Item {
                         text: "Todos los temas (" + Themes.list.length + ")…"
                         onClicked: allThemesDialog.open()
                     }
-                    Label {
+                }
+
+                SettingsCard {
+                    title: "Portada"
+                    subtitle: "En vinilo o CD se transforma toda la música: el panel de reproducción (con el brazo "
+                            + "del tocadiscos), la pantalla completa, el mini reproductor y la lista de canciones; "
+                            + "álbumes y playlists se ven como fundas o cajas y, al abrirlos, se dan la vuelta y "
+                            + "muestran la contraportada con sus canciones. Los discos giran mientras suena."
+
+                    RowLayout {
                         Layout.fillWidth: true
-                        text: "«Dinámico» toma los colores de la portada que está sonando. "
-                            + "«Sistema» sigue el modo claro u oscuro y el color de acento de Windows."
-                        opacity: 0.5
-                        font.pixelSize: 11
-                        wrapMode: Text.WordWrap
+                        spacing: 12
+                        CoverStyleTile { styleKey: "square"; name: "Cuadrada" }
+                        CoverStyleTile { styleKey: "vinyl"; name: "Vinilo" }
+                        CoverStyleTile { styleKey: "cd"; name: "CD" }
+                    }
+                    SwitchRow {
+                        name: "Colores a juego"
+                        hint: "Cada estilo recuerda su tema. El vinilo empieza con Tocadiscos (cartón y papel "
+                            + "envejecido) y el CD con Disco compacto (plateado y violeta tornasol); si eliges otro "
+                            + "tema, se queda para ese estilo. Al volver a la portada cuadrada, vuelve el tuyo."
+                        settingKey: "discColors"
+                    }
+                    SwitchRow {
+                        name: "Girar el disco"
+                        hint: "El vinilo o el CD giran mientras suena y frenan al pausar. Apagado, se quedan quietos "
+                            + "(el brazo del tocadiscos se sigue apoyando al reproducir)."
+                        settingKey: "discSpin"
+                    }
+                    SwitchRow {
+                        name: "Animar al abrir"
+                        hint: "La caja o la funda se abren poco a poco y el disco sale despacio. Apagado, el álbum "
+                            + "aparece abierto al instante (y se cierra igual)."
+                        settingKey: "discAnimation"
                     }
                 }
 
                 SettingsCard {
                     title: "Visualizador"
-                    subtitle: "Pantalla de minicomponente al pie de las vistas. Arrastra su borde para cambiar la altura; "
-                            + "con Ctrl+5 o doble clic se abre en su propia ventana."
+                    subtitle: "El espectro al pie de las vistas. Arrastra su borde para cambiar la altura."
 
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 12
-                        Label { Layout.fillWidth: true; text: "Mostrar el panel bajo las vistas" }
-                        Switch {
-                            checked: appSettings.visualizer
-                            focusPolicy: Qt.NoFocus
-                            onToggled: appSettings.visualizer = checked
-                            Accessible.name: "Mostrar el panel del visualizador bajo las vistas"
-                        }
+                    SwitchRow {
+                        name: "Mostrar bajo las vistas"
+                        hint: "Su ventana propia (Ctrl+5 o doble clic) sigue disponible."
+                        settingKey: "visualizer"
                     }
-                    Label { text: "Colores"; font.weight: Font.DemiBold }
+                    GroupLabel { text: "Colores" }
                     GridLayout {
                         Layout.fillWidth: true
                         columns: Math.max(2, Math.min(4, Math.floor(width / 140)))
@@ -388,69 +538,101 @@ Item {
                     }
                     Label {
                         Layout.fillWidth: true
-                        text: "«Del tema» usa el color de acento de la aplicación (con el tema «Dinámico», el de la portada). "
-                            + "También se cambian con el clic derecho sobre el visualizador, o con la tecla C en su ventana."
+                        text: "«Del tema» usa el color de acento. También se cambian con clic derecho sobre el "
+                            + "visualizador, o con la tecla C en su ventana."
                         opacity: 0.5
                         font.pixelSize: 11
                         wrapMode: Text.WordWrap
                     }
-                    Button {
-                        text: "Abrir en una ventana"
-                        onClicked: page.win.spectrumWindow.open()
-                    }
                 }
 
                 SettingsCard {
-                    title: "Mini reproductor"
-                    subtitle: "Cambia a una ventana pequeña que flota sobre las demás, con los controles, la "
-                            + "barra de progreso y el volumen. Arrástrala a donde quieras y usa el botón de su "
-                            + "esquina para volver al reproductor completo. Atajo: Ctrl+M."
+                    title: "Letra"
+                    subtitle: appSettings.showLyrics ? "Cómo se ve en la vista Letra."
+                                                     : "Este perfil oculta la letra (Perfiles → Secciones)."
 
-                    Button {
-                        text: "Abrir mini reproductor"
-                        highlighted: true
-                        onClicked: ApplicationWindow.window.enterMini()
+                    ChoiceRow {
+                        name: "Tamaño"
+                        settingKey: "lyricsSize"
+                        options: [{ value: "small", text: "Pequeño" }, { value: "medium", text: "Mediano" },
+                                  { value: "large", text: "Grande" }, { value: "xlarge", text: "Muy grande" }]
+                    }
+                    ChoiceRow {
+                        name: "Alineación"
+                        settingKey: "lyricsAlign"
+                        options: [{ value: "left", text: "Izquierda" }, { value: "center", text: "Centro" },
+                                  { value: "right", text: "Derecha" }]
+                    }
+                    ChoiceRow {
+                        name: "Línea que suena"
+                        settingKey: "lyricsAnchor"
+                        options: [{ value: "top", text: "Arriba" }, { value: "center", text: "Centro" },
+                                  { value: "bottom", text: "Abajo" }]
+                    }
+
+                    // Vista previa en miniatura (la letra real escala igual)
+                    Rectangle {
+                        id: preview
+                        Layout.fillWidth: true
+                        Layout.topMargin: 4
+                        implicitHeight: 150
+                        radius: 8
+                        clip: true
+                        color: Qt.rgba(page.accent.r * 0.25, page.accent.g * 0.25, page.accent.b * 0.25, 1)
+
+                        readonly property real scaleFactor: 0.55
+                        readonly property int size: (({ small: 22, medium: 28, large: 36, xlarge: 46 })[appSettings.lyricsSize] ?? 36) * scaleFactor
+                        readonly property int align: ({ left: Text.AlignLeft, center: Text.AlignHCenter, right: Text.AlignRight })[appSettings.lyricsAlign] ?? Text.AlignHCenter
+                        readonly property real ratio: ({ top: 0.16, center: 0.38, bottom: 0.6 })[appSettings.lyricsAnchor] ?? 0.38
+                        readonly property int origin: align === Text.AlignLeft ? Item.Left
+                                                    : align === Text.AlignRight ? Item.Right : Item.Center
+
+                        Column {
+                            id: sample
+                            x: 20
+                            width: parent.width - 40
+                            // La línea activa (segunda) queda a la altura elegida
+                            y: preview.height * preview.ratio - activeLine.y - activeLine.height / 2 + 10
+                            spacing: preview.size * 0.45
+                            Behavior on y { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
+
+                            Label {
+                                width: parent.width
+                                text: "Una línea que ya pasó"
+                                horizontalAlignment: preview.align
+                                font.pixelSize: preview.size
+                                font.bold: true
+                                opacity: 0.35
+                                scale: 0.88
+                                transformOrigin: preview.origin
+                            }
+                            Label {
+                                id: activeLine
+                                width: parent.width
+                                text: "La línea que está sonando"
+                                horizontalAlignment: preview.align
+                                font.pixelSize: preview.size
+                                font.bold: true
+                                color: page.accent
+                            }
+                            Label {
+                                width: parent.width
+                                text: "La siguiente línea"
+                                horizontalAlignment: preview.align
+                                font.pixelSize: preview.size
+                                font.bold: true
+                                opacity: 0.45
+                                scale: 0.88
+                                transformOrigin: preview.origin
+                            }
+                        }
                     }
                 }
+            }
 
-                SettingsCard {
-                    title: "Pantalla completa"
-                    subtitle: "Solo el panel de reproducción, en toda la pantalla, con el visualizador de fondo. "
-                            + "Atajo: F11; Esc para salir."
-
-                    SwitchRow {
-                        name: "Letra junto a la portada"
-                        hint: appSettings.showLyrics
-                              ? "Si la canción tiene letra sincronizada, se muestra a la derecha de la portada."
-                              : "Este perfil oculta la letra (pestaña Perfiles)."
-                        enabled: appSettings.showLyrics
-                        settingKey: "fullLyrics"
-                    }
-                    SwitchRow {
-                        name: "Ocultar los controles"
-                        hint: "Mientras suena, tras 3 segundos sin mover el ratón se ocultan los controles y el "
-                            + "cursor. Al moverlo vuelven."
-                        settingKey: "fullAutoHide"
-                    }
-                    Button {
-                        text: "Abrir pantalla completa"
-                        onClicked: page.win.toggleFullPlayer()
-                    }
-                }
-
-                SettingsCard {
-                    title: "Bandeja del sistema"
-                    subtitle: "El icono de Nómada junto al reloj: clic para mostrar la ventana, clic con la rueda "
-                            + "para pausar o reanudar y clic derecho para los controles y «Salir»."
-                    visible: tray.available
-
-                    SwitchRow {
-                        name: "Al cerrar, seguir en la bandeja"
-                        hint: "Cerrar la ventana la esconde y la música sigue sonando. Para salir del todo, "
-                            + "clic derecho en el icono → Salir."
-                        settingKey: "closeToTray"
-                    }
-                }
+            // ----------------------------------------------------------- reproducción
+            SettingsPage {
+                PlaybackSettings { Layout.fillWidth: true }
             }
 
             // ---------------------------------------------------------------- sonido
@@ -462,9 +644,8 @@ Item {
             SettingsPage {
                 SettingsCard {
                     title: "Carpetas de «" + profiles.activeName + "»"
-                    subtitle: "Nómada busca canciones en estas carpetas (y sus subcarpetas) al abrirse, y añade "
-                            + "solas las que copies después. Si borras un archivo, desaparece de la lista. "
-                            + "Cada perfil tiene sus propias carpetas."
+                    subtitle: "Se vigilan con sus subcarpetas: lo que copies aparece solo y lo que borres desaparece. "
+                            + "Cada perfil tiene las suyas."
 
                     Repeater {
                         model: player.library.folders
@@ -531,9 +712,8 @@ Item {
                     id: serverCard
                     readonly property var nd: player.navidrome
                     title: "Servidor Navidrome"
-                    subtitle: "Escucha por streaming la música de tu servidor Navidrome: sus canciones entran en la "
-                            + "lista de «" + profiles.activeName + "» junto a las de tus carpetas, sin descargarlas. "
-                            + "La contraseña no se guarda en este equipo."
+                    subtitle: "Sus canciones entran en la lista de «" + profiles.activeName + "» por streaming, sin "
+                            + "descargarlas. La contraseña no se guarda en este equipo."
 
                     // Sin servidor (o cambiando de cuenta): dirección, usuario y contraseña
                     GridLayout {
@@ -636,30 +816,17 @@ Item {
 
                 SettingsCard {
                     title: "Estadísticas de escucha"
-                    subtitle: "Guarda qué escuchas para mostrarte lo más escuchado y cuánto tiempo. "
-                            + "Cada perfil tiene las suyas. Todo se queda en este equipo."
+                    subtitle: "Lo más escuchado y cuánto tiempo, por perfil. Todo se queda en este equipo."
 
-                    RowLayout {
-                        Layout.fillWidth: true
-                        spacing: 12
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 2
-                            Label { text: "Guardar estadísticas" }
-                            Label {
-                                Layout.fillWidth: true
-                                text: "Desactivadas, no se guarda nada nuevo; lo ya guardado se conserva hasta que lo borres."
-                                opacity: 0.5
-                                font.pixelSize: 12
-                                wrapMode: Text.WordWrap
-                            }
-                        }
-                        Switch {
-                            checked: appSettings.listeningStats
-                            focusPolicy: Qt.NoFocus
-                            onToggled: appSettings.listeningStats = checked
-                            Accessible.name: "Guardar estadísticas"
-                        }
+                    SwitchRow {
+                        name: "Guardar estadísticas"
+                        hint: "Desactivadas, no se guarda nada nuevo; lo ya guardado se conserva hasta que lo borres."
+                        settingKey: "listeningStats"
+                    }
+                    SwitchRow {
+                        name: "Mostrar en el menú lateral"
+                        hint: "Solo en «" + profiles.activeName + "»."
+                        settingKey: "showStats"
                     }
                     RowLayout {
                         spacing: 8
@@ -675,7 +842,6 @@ Item {
                         }
                         Label {
                             text: (player.stats.count === 1 ? "1 escucha guardada" : player.stats.count + " escuchas guardadas")
-                                  + " en «" + profiles.activeName + "»"
                             opacity: 0.5
                             font.pixelSize: 12
                         }
@@ -684,8 +850,8 @@ Item {
 
                 SettingsCard {
                     title: "Vaciar biblioteca"
-                    subtitle: "Quita todas las canciones de Nómada, deja de vigilar las carpetas y se desconecta de "
-                            + "Navidrome. Los archivos no se borran."
+                    subtitle: "Quita todas las canciones, deja de vigilar las carpetas y se desconecta de Navidrome. "
+                            + "Los archivos no se borran."
                     Button {
                         text: "Vaciar biblioteca…"
                         enabled: player.playlist.count > 0 || player.library.folders.length > 0
@@ -695,102 +861,12 @@ Item {
                 }
             }
 
-            // ---------------------------------------------------------------- letras
-            SettingsPage {
-                SettingsCard {
-                    title: "Texto"
-                    subtitle: "Cómo se ve la letra en la vista Letra"
-
-                    ChoiceRow {
-                        name: "Tamaño"
-                        settingKey: "lyricsSize"
-                        options: [{ value: "small", text: "Pequeño" }, { value: "medium", text: "Mediano" },
-                                  { value: "large", text: "Grande" }, { value: "xlarge", text: "Muy grande" }]
-                    }
-                    ChoiceRow {
-                        name: "Alineación"
-                        settingKey: "lyricsAlign"
-                        options: [{ value: "left", text: "Izquierda" }, { value: "center", text: "Centro" },
-                                  { value: "right", text: "Derecha" }]
-                    }
-                    ChoiceRow {
-                        name: "Línea que suena"
-                        settingKey: "lyricsAnchor"
-                        options: [{ value: "top", text: "Arriba" }, { value: "center", text: "Centro" },
-                                  { value: "bottom", text: "Abajo" }]
-                    }
-                }
-
-                SettingsCard {
-                    title: "Vista previa"
-
-                    // Miniatura (la letra real escala igual)
-                    Rectangle {
-                        id: preview
-                        Layout.fillWidth: true
-                        implicitHeight: 150
-                        radius: 8
-                        clip: true
-                        color: Qt.rgba(page.accent.r * 0.25, page.accent.g * 0.25, page.accent.b * 0.25, 1)
-
-                        readonly property real scaleFactor: 0.55
-                        readonly property int size: (({ small: 22, medium: 28, large: 36, xlarge: 46 })[appSettings.lyricsSize] ?? 36) * scaleFactor
-                        readonly property int align: ({ left: Text.AlignLeft, center: Text.AlignHCenter, right: Text.AlignRight })[appSettings.lyricsAlign] ?? Text.AlignHCenter
-                        readonly property real ratio: ({ top: 0.16, center: 0.38, bottom: 0.6 })[appSettings.lyricsAnchor] ?? 0.38
-                        readonly property int origin: align === Text.AlignLeft ? Item.Left
-                                                    : align === Text.AlignRight ? Item.Right : Item.Center
-
-                        Column {
-                            id: sample
-                            x: 20
-                            width: parent.width - 40
-                            // La línea activa (segunda) queda a la altura elegida
-                            y: preview.height * preview.ratio - activeLine.y - activeLine.height / 2 + 10
-                            spacing: preview.size * 0.45
-                            Behavior on y { NumberAnimation { duration: 300; easing.type: Easing.OutCubic } }
-
-                            Label {
-                                width: parent.width
-                                text: "Una línea que ya pasó"
-                                horizontalAlignment: preview.align
-                                font.pixelSize: preview.size
-                                font.bold: true
-                                opacity: 0.35
-                                scale: 0.88
-                                transformOrigin: preview.origin
-                            }
-                            Label {
-                                id: activeLine
-                                width: parent.width
-                                text: "La línea que está sonando"
-                                horizontalAlignment: preview.align
-                                font.pixelSize: preview.size
-                                font.bold: true
-                                color: page.accent
-                            }
-                            Label {
-                                width: parent.width
-                                text: "La siguiente línea"
-                                horizontalAlignment: preview.align
-                                font.pixelSize: preview.size
-                                font.bold: true
-                                opacity: 0.45
-                                scale: 0.88
-                                transformOrigin: preview.origin
-                            }
-                        }
-                    }
-                }
-            }
-
             // -------------------------------------------------------------- perfiles
             SettingsPage {
                 SettingsCard {
                     title: "Perfiles"
-                    subtitle: "Cada perfil tiene su biblioteca (carpetas, lista y cola), sus playlists, sus estadísticas "
-                            + "y sus ajustes: tema, ecualizador, reproducción, visualizador y letra. El volumen, "
-                            + "la salida de audio y las favoritas son comunes. También se cambia desde el menú lateral "
-                            + "(Ctrl+Shift+P)."
+                    subtitle: "Cada perfil tiene su biblioteca, playlists, estadísticas y ajustes. El volumen, la salida "
+                            + "de audio y las favoritas son comunes. Cámbialo desde el menú lateral (Ctrl+Shift+P)."
 
                     Repeater {
                         model: profiles.items
@@ -802,7 +878,7 @@ Item {
                             spacing: 12
 
                             Label {
-                                text: profileRow.modelData.type === "podcast" ? "" : ""
+                                text: profileRow.modelData.type === "podcast" ? "\uE7F6" : "\uEC4F"
                                 font.family: iconFont
                                 font.pixelSize: 18
                                 color: profileRow.current ? page.accent : page.fg
@@ -885,51 +961,18 @@ Item {
                             onClicked: profileManager.importProfile()
                         }
                     }
-
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Layout.topMargin: 12
-                        spacing: 12
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            spacing: 0
-                            Label { text: "Al abrir Nómada" }
-                            Label {
-                                Layout.fillWidth: true
-                                text: "El perfil con el que empieza. Siempre puedes cambiarlo después."
-                                opacity: 0.5
-                                font.pixelSize: 12
-                                wrapMode: Text.WordWrap
-                            }
-                        }
-                        ComboBox {
-                            id: defaultBox
-                            Layout.preferredWidth: 220
-                            model: [{ id: "", name: "El último usado" }, ...profiles.items]
-                            textRole: "name"
-                            valueRole: "id"
-                            currentIndex: { count; return indexOfValue(profiles.defaultProfile) }  // también al cambiar la lista
-                            Accessible.name: "Perfil al abrir Nómada"
-                            onActivated: (index) => {
-                                profiles.defaultProfile = valueAt(index)
-                                currentIndex = Qt.binding(() => { count; return indexOfValue(profiles.defaultProfile) })
-                            }
-                        }
-                    }
                 }
 
                 SettingsCard {
                     title: "Secciones de «" + profiles.activeName + "»"
                     subtitle: profiles.activeType === "podcast"
-                        ? "Perfil de tipo Podcast: lista de episodios con su progreso, velocidad y saltos de 15 y 30 s. "
-                          + "Cada episodio sigue donde se quedó. Elige qué más se ve."
-                        : "Perfil de tipo Música. Elige qué secciones se ven en el menú y en las pestañas."
+                        ? "Perfil de tipo Podcast: episodios con su progreso, velocidad y saltos de 15 y 30 s."
+                        : "Qué se ve en el menú y en las pestañas."
 
                     SwitchRow {
                         name: profiles.activeType === "podcast" ? "Temporadas" : "Álbumes"
                         hint: profiles.activeType === "podcast"
-                            ? "Los episodios agrupados por temporada. También puedes asignar una a mano con "
-                              + "«Mover a temporada…» en el menú del episodio."
+                            ? "Los episodios agrupados por temporada. También se asigna a mano con «Mover a temporada…»."
                             : "Las canciones agrupadas por álbum, con su portada."
                         settingKey: "showAlbums"
                     }
@@ -938,8 +981,7 @@ Item {
                         enabled: appSettings.showAlbums
                         Layout.leftMargin: 20
                         name: "Sin clasificar"
-                        hint: "Dentro de Álbumes, las canciones sin etiqueta de álbum, en una lista aparte. Apagado, solo "
-                            + "se ven en Canciones. Nunca se agrupan por carpeta ni como «Desconocido»."
+                        hint: "Las canciones sin etiqueta de álbum, en una lista aparte. Apagado, solo se ven en Canciones."
                         settingKey: "showUnsorted"
                     }
                     ChoiceRow {
@@ -956,8 +998,8 @@ Item {
                         Layout.leftMargin: 20
                         text: appSettings.seasonsBy === "folder"
                             ? "Cada carpeta con episodios es una temporada, con su nombre."
-                            : "La temporada sale del nombre: «T3», «S03E05», «Temporada 3» (o de la subcarpeta, si "
-                              + "está en una). Los que no la dicen quedan en «Sin temporada»."
+                            : "La temporada sale del nombre: «T3», «S03E05», «Temporada 3» (o de la subcarpeta). "
+                              + "Los que no la dicen quedan en «Sin temporada»."
                         opacity: 0.5
                         font.pixelSize: 12
                         wrapMode: Text.WordWrap
@@ -966,16 +1008,6 @@ Item {
                         name: "Letra"
                         hint: "La letra de lo que suena, en su pestaña y en lugar de la portada."
                         settingKey: "showLyrics"
-                    }
-                    SwitchRow {
-                        name: "Visualizador"
-                        hint: "El panel del espectro al pie de las pestañas. Su ventana propia (Ctrl+5) sigue disponible."
-                        settingKey: "visualizer"
-                    }
-                    SwitchRow {
-                        name: "Estadísticas"
-                        hint: "En el menú lateral. Lo que escuchas se sigue guardando si está activado en Biblioteca."
-                        settingKey: "showStats"
                     }
                 }
             }

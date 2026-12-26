@@ -10,7 +10,9 @@ import numpy as np
 from PySide6.QtCore import QCoreApplication, QObject, QThread, QTimer, Qt, Signal, Slot
 from PySide6.QtMultimedia import QAudioBufferOutput, QAudioDevice, QAudioFormat, QAudioSink, QMediaPlayer, QtAudio
 
+from crossfeed import CrossfeedFilter
 from equalizer import EqualizerFilter
+from limiter import LimiterFilter
 from tempo import Tempo
 
 CHANNELS = 2
@@ -102,9 +104,13 @@ class _AudioWorker(QObject):
     # la salida abierta aunque el dispositivo «sea el mismo»). El reproductor la vuelve a abrir.
     sinkLost = Signal(str)
 
-    def __init__(self, eq_filter: EqualizerFilter, *taps):
+    def __init__(self, eq_filter: EqualizerFilter, *taps, crossfeed: CrossfeedFilter | None = None,
+                 limiter: LimiterFilter | None = None):
         super().__init__()
         self._filter = eq_filter
+        # Recién creados están apagados: paso directo
+        self._crossfeed = crossfeed or CrossfeedFilter()
+        self._limiter = limiter or LimiterFilter()
         self._taps = taps  # analizadores (`LevelMeter`, `Spectrum`): wants_audio() y feed()
         self._sink = None
         self._io = None
@@ -141,6 +147,8 @@ class _AudioWorker(QObject):
             fmt.setSampleFormat(QAudioFormat.SampleFormat.Int16)
         self._rate = rate
         self._filter.set_rate(rate)
+        self._crossfeed.set_rate(rate)
+        self._limiter.set_rate(rate)
         self._bytes_per_s = fmt.bytesForDuration(1_000_000)
         self._frame_bytes = fmt.bytesPerFrame()
         self._pending.clear()
@@ -199,6 +207,9 @@ class _AudioWorker(QObject):
                 self._mix = None
             if self._intro is not None:
                 self._splice()
+            rest = self._limiter.drain()
+            if rest is not None:
+                self._output(rest)
             self._priming = False
             self._drain()
             return
@@ -267,7 +278,11 @@ class _AudioWorker(QObject):
             samples = self._tempo.process(samples, self._rate)
             if not len(samples):
                 return
-        out = self._filter.process(samples)
+        self._output(self._limiter.process(self._crossfeed.process(self._filter.process(samples))))
+
+    def _output(self, out):
+        if not len(out):
+            return
         sounds_at = None
         for tap in self._taps:
             if tap.wants_audio():
@@ -321,6 +336,8 @@ class _AudioWorker(QObject):
         """Descarta lo que aún no sonó (al buscar o cambiar de canción)."""
         self._pending.clear()
         self._filter.reset()
+        self._crossfeed.reset()
+        self._limiter.reset()
         self._expect_us, self._stale = expect_us, 0
         self._intro = self._splice_us = self._mix = None
         self._tempo.reset()
@@ -393,19 +410,20 @@ class AudioEngine(QObject):
     _speed = Signal(float)
     _close = Signal()
 
-    def __init__(self, media: QMediaPlayer, eq_filter: EqualizerFilter, taps: tuple = (), parent=None):
+    def __init__(self, media: QMediaPlayer, eq_filter: EqualizerFilter, taps: tuple = (), parent=None,
+                 crossfeed: CrossfeedFilter | None = None, limiter: LimiterFilter | None = None):
         super().__init__(parent)
         self._media = media
         self._device = QAudioDevice()
         self._rate = 0
-        self._buffer_output = None
+        self._buffer_outputs: dict[int, QAudioBufferOutput] = {}  # frecuencia -> salida (ver set_device)
         self._volume = 1.0
         self._muted = False
         self._gains = np.ones(CHANNELS, np.float32)  # ReplayGain × balance, por canal
 
         self._thread = QThread(self)
         self._thread.setObjectName("audio")
-        self._worker = _AudioWorker(eq_filter, *taps)
+        self._worker = _AudioWorker(eq_filter, *taps, crossfeed=crossfeed, limiter=limiter)
         self._worker.moveToThread(self._thread)
         self._open.connect(self._worker.open)
         self._push.connect(self._worker.push)
@@ -433,6 +451,10 @@ class AudioEngine(QObject):
     def is_open(self) -> bool:
         return self._rate > 0
 
+    def is_int16(self) -> bool:
+        """El dispositivo no admite 32 bit float: las muestras salen en 16 bit."""
+        return self._worker._int16
+
     def rate(self) -> int:
         return self._rate
 
@@ -441,13 +463,15 @@ class AudioEngine(QObject):
         rate = device.preferredFormat().sampleRate() if not device.isNull() else 0
         rate = rate or 48000
         if rate != self._rate:
-            # Qt convierte el audio decodificado a la frecuencia del dispositivo
+            # Qt convierte el audio decodificado a la frecuencia del dispositivo. Una salida por frecuencia,
+            # que nunca se borra: al destruir la anterior, QMediaPlayer (Qt 6.12) suelta también la nueva
+            # y deja de entregar audio (no se oía nada tras pasar, p. ej., de 48 a 96 kHz).
             self._rate = rate
-            old, self._buffer_output = self._buffer_output, QAudioBufferOutput(_float_format(rate), self)
-            self._buffer_output.audioBufferReceived.connect(self._on_buffer, Qt.ConnectionType.DirectConnection)
-            self._media.setAudioBufferOutput(self._buffer_output)
-            if old is not None:
-                old.deleteLater()
+            output = self._buffer_outputs.get(rate)
+            if output is None:
+                output = self._buffer_outputs[rate] = QAudioBufferOutput(_float_format(rate), self)
+                output.audioBufferReceived.connect(self._on_buffer, Qt.ConnectionType.DirectConnection)
+            self._media.setAudioBufferOutput(output)
         self._open.emit(device, rate)
         self.deviceChanged.emit()
 

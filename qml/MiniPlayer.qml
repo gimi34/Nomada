@@ -61,9 +61,10 @@ Window {
             anchors.bottomMargin: 18
             spacing: 12
 
-            CoverArt {
+            DiscCover {
                 Layout.preferredWidth: 84
                 Layout.preferredHeight: 84
+                arm: false  // a este tamaño el brazo no se distingue: solo el disco
                 source: player.coverSource
                 radius: 8
                 glyphSize: 30

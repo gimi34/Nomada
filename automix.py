@@ -5,13 +5,16 @@ siguiente, busca sus pulsos (`rhythm.py`) y deja hecha la transición: las dos s
 tono para que sus pulsos coincidan, el tempo pasa poco a poco de una a otra y el bajo se cambia de golpe en
 un compás. Si los tempos no se parecen o no hay ritmo claro, hace un fundido corto que empieza a compás.
 El hilo de audio (`AudioEngine.mix`) suena ese trozo en lugar de las canciones.
+En Android no hay proceso hijo: decodifica Java y la mezcla se calcula en un hilo (ver `decoding`).
 """
+import functools
 import multiprocessing
 from dataclasses import dataclass
 
 import numpy as np
 from PySide6.QtCore import QObject, QRunnable, QThreadPool, QTimer, QUrl, Signal
 
+import decoding
 import rhythm
 from audio_engine import CHANNELS, AudioEngine, _float_format
 from navidrome import source
@@ -262,10 +265,38 @@ def _decode(path: str, rate: int, head_s: float = 0, tail_s: float = 0):
     return np.concatenate(chunks), state["frames"] / rate
 
 
-def build(path_a: str, path_b: str, rate: int, gains_a, gains_b):
-    """(segundo de A donde empieza, segundo de B donde acaba, ¿a tempo?, mezcla) o None. Bloquea: va en el proceso hijo."""
-    tail, duration = _decode(path_a, rate, tail_s=TAIL_S)
-    head, _ = _decode(path_b, rate, head_s=HEAD_S)
+def _decode_stream(path: str, rate: int, head_s: float = 0, tail_s: float = 0, cancelled=lambda: False):
+    """Como `_decode`, con el audio que decodifica la plataforma (Android), llevado a `rate`."""
+    try:
+        stream = decoding.open_stream(path)
+    except (decoding.DecodeError, OSError):
+        return None, 0.0
+    chunks, frames, kept = [], 0, 0
+    try:
+        for block in stream:
+            if cancelled():
+                return None, 0.0
+            chunks.append(block)
+            frames += len(block)
+            kept += len(block)
+            while tail_s and kept - len(chunks[0]) >= tail_s * stream.rate:
+                kept -= len(chunks.pop(0))
+            if head_s and frames >= head_s * stream.rate:
+                break
+    except decoding.DecodeError:
+        return None, 0.0
+    finally:
+        stream.close()
+    if not chunks:
+        return None, 0.0
+    return decoding.resample(np.concatenate(chunks), stream.rate, rate), frames / stream.rate
+
+
+def build(path_a: str, path_b: str, rate: int, gains_a, gains_b, decode=_decode):
+    """(segundo de A donde empieza, segundo de B donde acaba, ¿a tempo?, mezcla) o None.
+    Bloquea: va en el proceso hijo (o, con `decode=_decode_stream`, en un hilo)."""
+    tail, duration = decode(path_a, rate, tail_s=TAIL_S)
+    head, _ = decode(path_b, rate, head_s=HEAD_S)
     if tail is None or head is None:
         return None
     p = plan(tail.mean(1), head.mean(1), rate)
@@ -297,7 +328,8 @@ def _child(conn, *args):
 
 
 class _Job(QRunnable):
-    """Hilo que lanza el proceso hijo y espera la mezcla (10 MB: tampoco se leen en la interfaz)."""
+    """Hilo que lanza el proceso hijo y espera la mezcla (10 MB: tampoco se leen en la interfaz).
+    En Android la calcula él mismo, con el audio que decodifica Java."""
 
     def __init__(self, token: int, args: tuple, done):
         super().__init__()
@@ -311,6 +343,9 @@ class _Job(QRunnable):
             self._proc.terminate()
 
     def run(self):
+        if decoding.available():
+            self._run_here()
+            return
         ctx = multiprocessing.get_context("spawn")
         conn, theirs = ctx.Pipe()
         proc = ctx.Process(target=_child, args=(theirs, *self._args), daemon=True)
@@ -334,6 +369,16 @@ class _Job(QRunnable):
                 proc.join(2)
             if not self._cancelled:
                 self._done.emit(self._token, result)
+
+    def _run_here(self):
+        result = None
+        try:
+            decode = functools.partial(_decode_stream, cancelled=lambda: self._cancelled)
+            result = build(*self._args, decode=decode)
+        except Exception as e:
+            print(f"[mezcla] {e!r}")
+        if not self._cancelled:
+            self._done.emit(self._token, result)
 
 
 class AutoMix(QObject):

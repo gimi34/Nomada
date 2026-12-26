@@ -73,7 +73,7 @@ class _Stub:
     def __init__(self):
         self.calls = []
         self.folders = ["C:/actual"]
-        self.library, self.equalizer, self.stats, self.playlists = self, self, self, self
+        self.library = self.equalizer = self.parametric = self.crossfeed = self.limiter = self.stats = self.playlists = self
 
     def __getattr__(self, name):  # save, reload, reload_profile, reload_playback…
         return lambda *a: self.calls.append(name)
@@ -135,7 +135,12 @@ with tempfile.TemporaryDirectory() as tmp:
         assert error in pm.readProfileFile(out)["error"], content
     assert "error" in pm.readProfileFile(os.path.join(tmp, "no-existe.json"))
     assert clean_settings({"balance": 9, "repeat": "1", "eq/enabled": "true", "eq/gains": [99] * 24,
-                           "eq/preamp": float("nan"), "lyricsSize": "enorme"}) == {
+                           "eq/preamp": float("nan"), "lyricsSize": "enorme",
+                           "limiter/enabled": "true", "limiter/ceiling": 5, "limiter/release": "x", "crossfeed/level": -99, "crossfeed/enabled": 0,
+                           "peq/preamp": 99, "peq/bands": [{"type": "PK", "freq": 5, "gain": "x"}, {"type": "raro"}, 3]}) == {
+        "peq/preamp": 12.0, "peq/bands": json.dumps(
+            [{"type": "PK", "enabled": True, "freq": 20.0, "gain": 0.0, "q": 0.71}]),
+        "limiter/enabled": True, "limiter/ceiling": 0.0, "crossfeed/level": -15.0, "crossfeed/enabled": False,
         "balance": 1.0, "repeat": 1, "eq/enabled": True, "eq/gains": json.dumps([12.0] * 24)}
     # Predeterminado al abrir
     pm.defaultProfile = audio
@@ -628,6 +633,18 @@ with tempfile.TemporaryDirectory() as tmp:
     c._old[song_path][2] = "de la caché"
     assert c.read(song_path).title == "de la caché" and c.gain(song_path) == -3.0
 
+    # Sonoridad y True Peak: los análisis de antes (solo la ganancia) siguen valiendo, pero están incompletos
+    from tag_cache import is_complete
+    c._gains[song_path] = [st.st_mtime_ns, st.st_size, -3.0]  # como lo guardaba la versión anterior
+    assert c.gain(song_path) == -3.0 and c.loudness(song_path) == (None, None)
+    assert not is_complete(c.gains()[song_path])
+    c.set_gain(song_path, st.st_mtime_ns, st.st_size, -3.0, -15.0, -0.4)
+    c.save()
+    c = TagCache(tmp)
+    c.read(song_path)
+    assert c.gain(song_path) == -3.0 and c.loudness(song_path) == (-15.0, -0.4)
+    assert is_complete(c.gains()[song_path])
+
 # ------------------------------------------------------------ color portada
 img = QImage(32, 32, QImage.Format.Format_RGB32)
 img.fill(QColor("#1040c0"))
@@ -656,6 +673,44 @@ assert 200 <= base.hslHue() <= 225 and 200 <= accent.hslHue() <= 225, (accent.na
 img.fill(QColor("#6b5844"))
 accent = QColor(palette_from_image(img)[0])
 assert accent.hslSaturationF() < 0.4, accent.name()
+
+# Las etapas de audio vistas desde QML: se leen, se cambian y avisan (con la señal en la clase base se caía)
+from PySide6.QtCore import QUrl  # noqa: E402
+from PySide6.QtQml import QQmlComponent, QQmlEngine  # noqa: E402
+from crossfeed import Crossfeed  # noqa: E402
+from limiter import Limiter  # noqa: E402
+
+engine = QQmlEngine()
+for stage, name, value in ((Crossfeed(), "level", -9.5), (Limiter(), "ceiling", -1.0)):
+    engine.rootContext().setContextProperty("stage", stage)
+    component = QQmlComponent(engine)
+    component.setData(f"import QtQml\nQtObject {{ property bool on: stage.enabled; property real v: stage.{name}\n"
+                      f"function edit() {{ stage.enabled = true; stage.{name} = {value} }} }}".encode(), QUrl())
+    item = component.create()
+    assert item is not None, component.errorString()
+    assert item.property("on") is False and item.property("v") == stage.LIMITS[name][0]
+    item.edit()
+    assert item.property("on") is True and item.property("v") == value, name
+    assert type(stage)()._values[name] == value and type(stage)().enabled  # quedó guardado
+    stage.reset(name)
+    assert item.property("v") == stage.LIMITS[name][0]
+
+# Corrección de audífonos: se aplica, queda como preset, y repetirla no lo duplica
+import autoeq  # noqa: E402
+from equalizer import Equalizer  # noqa: E402
+from parametric import ParametricEq  # noqa: E402
+
+eq = Equalizer()
+peq = ParametricEq(eq)
+hit = peq.searchHeadphones("hd600")["items"][0]
+name = peq.applyHeadphones(hit["id"])
+assert name == f"Sennheiser HD 600 ({hit['source']})" == peq.preset and peq.enabled and peq.count == 10
+assert peq.applyHeadphones(hit["id"]) == name and peq.presets == [name]
+peq.setBand(0, "gain", 1.0)
+assert peq.savePreset(name) and peq.applyHeadphones(hit["id"]) == name + " (2)"  # la cambiada por el usuario no se pisa
+assert peq.applyHeadphones(10**6) == "" and len(peq.presets) == 2
+longest = max(range(autoeq.count()), key=lambda i: len(autoeq._load()[i][1][0]))
+assert peq.applyHeadphones(longest) == peq.preset  # el nombre más largo no se recorta a medias
 
 QSettings().clear()
 print("ok")

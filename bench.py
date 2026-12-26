@@ -20,6 +20,7 @@ app = QGuiApplication(sys.argv)
 from albums import AlbumModel  # noqa: E402
 from covers import CoverProvider  # noqa: E402
 from equalizer import EqualizerFilter, preset_gains  # noqa: E402
+from limiter import LimiterFilter  # noqa: E402
 from levels import LevelMeter  # noqa: E402
 from spectrum import Spectrum  # noqa: E402
 from metadata import read_track  # noqa: E402
@@ -92,6 +93,10 @@ eq = EqualizerFilter()
 eq.configure(True, -4.0, preset_gains("Rock"))
 eq.process(block.copy())  # primer bloque: fundido desde el paso directo
 results["ecualizador, por bloque de audio (~96 ms)"] = timed(lambda: eq.process(block.copy()), 50)
+
+limiter = LimiterFilter()
+limiter.configure(True, -0.3, 0.0, 200.0)
+results["limitador, por bloque de audio (~96 ms)"] = timed(lambda: limiter.process(block * 8), 50)
 
 for name, value in results.items():
     print(f"{name:40} {value:9.1f}" + ("" if name == "canciones" else " ms"))

@@ -18,6 +18,9 @@ from equalizer import Equalizer
 from favorites import Favorites
 from levels import LevelMeter
 from spectrum import Spectrum
+from crossfeed import Crossfeed
+from limiter import Limiter
+from parametric import ParametricEq
 from library import Library, collect_audio_files, path_key
 from metadata import is_remote, read_audio_info, read_lyrics, read_track
 from navidrome import Navidrome, fetch_lyrics, media_url
@@ -46,6 +49,7 @@ class Player(QObject):
     positionChanged = Signal()
     durationChanged = Signal()
     trackChanged = Signal()
+    audioInfoChanged = Signal()  # con cada canción, y si termina de analizarse la que suena
     volumeChanged = Signal()
     modeChanged = Signal()
     queueChanged = Signal()
@@ -85,10 +89,15 @@ class Player(QObject):
         self._tags = TagCache()  # etiquetas y volumen analizado, por archivo
         self._loudness = LoudnessScanner(self._model, self._tags, self)
         self._media = QMediaPlayer(self)
+        self.play_gate = None  # ver _start
         self._meter = LevelMeter(self)
         self._spectrum = Spectrum(self)
         self._equalizer = Equalizer(self)
-        self._engine = AudioEngine(self._media, self._equalizer.filter, (self._meter, self._spectrum), self)
+        self._parametric = ParametricEq(self._equalizer, self)
+        self._crossfeed = Crossfeed(self)
+        self._limiter = Limiter(self)
+        self._engine = AudioEngine(self._media, self._equalizer.filter, (self._meter, self._spectrum), self,
+                                   crossfeed=self._crossfeed.filter, limiter=self._limiter.filter)
         self._engine.sinkLost.connect(self._on_sink_lost)
         self._xfade = Crossfade(self._engine, self)
         self._automix = AutoMix(self._engine, self._media.position, self)
@@ -97,6 +106,7 @@ class Player(QObject):
         self._balance = 0.0  # -1 = solo izquierdo, 1 = solo derecho
         self._index = -1
         self._album_key = ""  # contexto: "" = toda la lista; si no, clave de álbum, de playlist o "favorites"
+        self._contexts = {}   # otros contextos: prefijo de la clave → función(clave) → índices
         self._resume = None   # tras sonar canciones de la cola, la lista sigue después de esta
         self._shuffle = False
         self._repeat = REPEAT_OFF
@@ -111,6 +121,8 @@ class Player(QObject):
         self._pending_play = False
         self._pending_flush = True  # False tras un crossfade: lo de la anterior sigue sonando
         self._engine.deviceChanged.connect(self.outputDeviceChanged)
+        self.trackChanged.connect(self.audioInfoChanged)
+        self._loudness.analyzed_path.connect(self._on_analyzed)
         self._device_pref = ""  # "" = salida predeterminada del sistema
         self._devices = QMediaDevices(self)
         self._devices.audioOutputsChanged.connect(self._on_outputs_changed)
@@ -264,7 +276,7 @@ class Player(QObject):
     loudness = Property(QObject, lambda self: self._loudness, constant=True)
     currentPath = Property(str, lambda self: self._track().path if self._track() else "", notify=trackChanged)
     albumKey = Property(str, _get_album_key, notify=queueChanged)
-    audioInfo = Property("QVariantMap", _get_audio_info, notify=trackChanged)
+    audioInfo = Property("QVariantMap", _get_audio_info, notify=audioInfoChanged)
     lyrics = Property("QVariantList", _get_lyrics, notify=lyricsChanged)
     lyricsSynced = Property(bool, _get_lyrics_synced, notify=lyricsChanged)
     lyricIndex = Property(int, _get_lyric_index, notify=lyricIndexChanged)
@@ -337,6 +349,9 @@ class Player(QObject):
     meter = Property(QObject, _get_meter, constant=True)
     spectrum = Property(QObject, lambda self: self._spectrum, constant=True)
     equalizer = Property(QObject, _get_equalizer, constant=True)
+    parametric = Property(QObject, lambda self: self._parametric, constant=True)
+    crossfeed = Property(QObject, lambda self: self._crossfeed, constant=True)
+    limiter = Property(QObject, lambda self: self._limiter, constant=True)
 
     # ------------------------------------------------------------------- cola
     def _set_album_key(self, key: str):
@@ -344,7 +359,18 @@ class Player(QObject):
             self._album_key = key
             self.queueChanged.emit()
 
+    def add_context(self, prefix: str, indices):
+        """Más cosas que reproducir como un álbum (en Android, artistas, géneros…): `indices(clave)`
+        da sus canciones. Si al cerrar sonaba una de ellas, se sigue por ahí."""
+        self._contexts[prefix] = indices
+        saved = profile_settings().value("album", "", type=str)
+        if saved.startswith(prefix) and self._index >= 0:
+            self._set_album_key(saved)
+
     def _context_indices(self, key: str) -> list[int]:
+        for prefix, indices in self._contexts.items():
+            if key.startswith(prefix):
+                return indices(key)
         if key == FAVORITES_KEY or key.startswith((PLAYLIST_PREFIX, SMART_PREFIX)):
             return self._playlists.indices(key)
         return self._albums.indices(key)
@@ -357,6 +383,19 @@ class Player(QObject):
                 return indices
             self._set_album_key("")  # el álbum o la playlist ya no existe (o quedó vacía)
         return list(range(len(self._model)))
+
+    def neighbor_paths(self) -> list[str]:
+        """Las que sonarían con «siguiente» o «anterior», para tener algo listo antes (Android: la
+        carátula de la notificación). Con aleatorio la siguiente no se sabe: no se sortea aquí."""
+        queue = self._queue()
+        indices = [self._up_next.peek()]
+        if self._index in queue:
+            pos = queue.index(self._index)
+            if not self._shuffle:
+                indices.append(queue[(pos + 1) % len(queue)])
+            indices.append(queue[pos - 1])
+        tracks = (self._model.at(i) for i in indices if i is not None and i != self._index)
+        return list(dict.fromkeys(t.path for t in tracks if t is not None))
 
     # ----------------------------------------------------------------- letras
     def _load_lyrics(self):
@@ -428,15 +467,106 @@ class Player(QObject):
         self._check_mix()
 
     def _audio_info_for(self, track) -> dict:
-        """`read_audio_info` + la ganancia analizada por Nómada si el archivo no trae ReplayGain."""
+        """`read_audio_info` + lo que analizó Nómada: la ganancia y la sonoridad si el archivo no las trae
+        en etiquetas, y el True Peak."""
         info = read_audio_info(track)
+        rows = info["rows"]
+        labels = {r["label"] for r in rows}
         analyzed = self._tags.gain(track.path) if info["gain"] is None else None
+        lufs, true_peak = self._tags.loudness(track.path)
+        extra = []
         if analyzed is not None:
             info["gain"] = analyzed
-            rows = info["rows"]
-            at = next((i for i, r in enumerate(rows) if r["label"] == "Duración"), len(rows))
-            rows.insert(at, {"label": "ReplayGain", "value": f"{analyzed:+.1f} dB (analizado)".replace(".", ",")})
+            extra.append(("ReplayGain", f"{analyzed:+.1f} dB (analizado)"))
+        if lufs is not None and "Sonoridad" not in labels:
+            extra.append(("Sonoridad", f"{lufs:.1f} LUFS (analizada)"))
+        if true_peak is not None:
+            extra.append(("True Peak", f"{true_peak:+.1f} dBTP"))
+        at = next((i for i, r in enumerate(rows) if r["label"] == "Duración"), len(rows))
+        rows[at:at] = [{"label": k, "value": v.replace(".", ",")} for k, v in extra]
         return info
+
+    def _on_analyzed(self, path: str):
+        """Terminó de analizarse la que suena: sus datos al día, sin tocar la ganancia que ya se aplica
+        (un salto de volumen a media canción molesta más; la nueva vale desde la próxima vez)."""
+        track = self._track()
+        if track is not None and track.path == path:
+            info = self._audio_info_for(track)
+            info["gain"] = self._audio_info.get("gain")
+            self._audio_info = info
+            self.audioInfoChanged.emit()
+
+    @Slot(str, result="QVariantMap")
+    def trackInfo(self, path: str) -> dict:
+        """Datos técnicos de cualquier canción (la ventana «Información», abierta desde su menú)."""
+        current = self._track()
+        if current is not None and current.path == path:
+            track, info = current, dict(self._audio_info)
+        else:
+            try:
+                track = self._model.at(self._model.paths().index(path))
+            except ValueError:  # no está en la lista del perfil (p. ej., una playlist con archivos sueltos)
+                track = self._navidrome.track(path) if is_remote(path) else self._tags.read(path)
+            if track is None:
+                return {}
+            info = self._audio_info_for(track)
+        info.update(title=track.title, cover=self._covers.url_for(track), current=track is current)
+        return info
+
+    @Slot(result="QVariantMap")
+    def outputInfo(self) -> dict:
+        """Qué le pasa a la señal de la canción actual hasta llegar al dispositivo.
+
+        Nada de «bit-perfect» por coincidir la frecuencia: Qt la convierte a la del dispositivo y a
+        32 bit float (o 16 bit), y el sistema mezcla la salida (modo compartido). Así que siempre es «No»."""
+        if self._track() is None:
+            return {}
+        rate = self._engine.rate()
+        source = self._audio_info.get("sampleRate") or 0
+        if not source or not rate:
+            resampling = ""
+        elif source == rate:
+            resampling = "No"
+        else:
+            resampling = f"Sí: {source / 1000:g} → {rate / 1000:g} kHz"
+
+        sample = "16 bit" if self._engine.is_int16() else "32 bit float"
+        steps = []
+        gain = self._audio_info.get("gain")
+        if gain is not None and profile_settings().value("replayGain", FLAGS["replayGain"], type=bool):
+            steps.append(f"ReplayGain {gain:+.1f} dB".replace(".", ","))
+        eq = self._equalizer
+        if eq.enabled and (eq.preamp or any(eq.gains)):
+            steps.append("Ecualizador")
+        if self._parametric.is_active():
+            steps.append("Ecualizador paramétrico")
+        if self._crossfeed.enabled:
+            steps.append("Crossfeed")
+        if self._limiter.enabled:
+            steps.append(f"Limitador a {self._limiter.ceiling:.1f} dBTP".replace(".", ","))
+        if self._balance:
+            steps.append(f"Balance {abs(round(self._balance * 100))} % {'D' if self._balance > 0 else 'I'}")
+        if self._media.playbackRate() != 1:
+            steps.append(f"Velocidad {self._media.playbackRate():g}x")
+        crossfade = self._crossfade_setting()
+        if not self._podcast and crossfade != "0":
+            steps.append("Fundido al ritmo" if crossfade == "auto" else f"Fundido de {crossfade} s")
+        if self._engine.muted() or self._engine.volume() < 1:
+            steps.append("Volumen digital")
+
+        reasons = ["el sistema mezcla la salida (modo compartido)", f"se convierte a {sample}"]
+        if resampling.startswith("Sí"):
+            reasons.append("cambia la frecuencia")
+        if steps:
+            reasons.append("hay procesamiento activo")
+        rows = [
+            ("Dispositivo", self._engine.device().description()),
+            ("Formato de salida", f"{sample} · {rate / 1000:g} kHz · Estéreo" if rate else ""),
+            ("Cambio de frecuencia", resampling),
+            ("Procesamiento", ", ".join(steps) or "Ninguno"),
+            ("Bit-perfect", "No: " + ", ".join(reasons)),
+        ]
+        return {"rows": [{"label": k, "value": v} for k, v in rows if v]}
 
     def _maybe_prepare_crossfade(self, pos: int):
         if self._podcast:
@@ -478,6 +608,14 @@ class Player(QObject):
             mix.cancel()
 
     # ----------------------------------------------------------------- acciones
+    def _start(self):
+        """Empieza a sonar por orden del usuario (no al pasar sola a la siguiente). `play_gate` deja que
+        Android prepare antes la notificación (AndroidPlatform._gate); en el escritorio no hay."""
+        if self.play_gate is None:
+            self._media.play()
+        else:
+            self.play_gate(self._media.play)
+
     def _load(self, i: int, play: bool = True, flush: bool = True, start_ms: int = 0):
         """`flush=False` al pasar sola a la siguiente: el final de la anterior termina de sonar.
         `start_ms`: tras un crossfade, la siguiente sigue desde donde acabó su intro."""
@@ -507,7 +645,7 @@ class Player(QObject):
         self.durationChanged.emit()
         self._load_lyrics()
         if play and not start_ms:  # con start_ms se reproduce al cargar, ya en su sitio
-            self._media.play()
+            self._start() if flush else self._media.play()
 
     def _unload(self):
         self._remember_episode()
@@ -577,7 +715,7 @@ class Player(QObject):
                 if self._pending_flush:
                     self._engine.flush(self._pending_seek)
             if self._pending_play:
-                self._media.play()
+                self._start() if self._pending_flush else self._media.play()
             self._pending_seek, self._pending_play, self._pending_flush = 0, False, True
 
     @Slot()
@@ -589,7 +727,7 @@ class Player(QObject):
         elif self._get_playing():
             self._media.pause()
         else:
-            self._media.play()
+            self._start()
 
     @Slot()
     def next(self):
@@ -611,6 +749,32 @@ class Player(QObject):
         """Reproduce desde la lista completa."""
         if 0 <= i < len(self._model):
             self._set_album_key("")
+            self._load(i)
+
+    @Slot(int, result="QVariantList")
+    def upcoming(self, limit: int) -> list:
+        """Las que siguen en la lista que suena (álbum, playlist o todas) tras la cola, para enseñarlas.
+        Vacío con aleatorio (la siguiente se sortea al pasar) o si no suena nada."""
+        current = self._resume if self._resume is not None else self._index
+        queue = self._queue() if current >= 0 and not self._shuffle else []
+        if current not in queue:
+            return []
+        pos = queue.index(current) + 1
+        rows = queue[pos:pos + limit]
+        if self._repeat != REPEAT_OFF and len(rows) < limit:  # al acabar vuelve a empezar
+            rows += [i for i in queue[:limit - len(rows)] if i != current]
+        out = []
+        for i in rows:
+            t = self._model.at(i)
+            if t is not None:
+                out.append({"row": i, "title": t.title, "artist": t.artist, "duration": t.duration,
+                            "cover": self._model.cover_url(t)})
+        return out
+
+    @Slot(int)
+    def playUpcoming(self, i: int):
+        """Salta a una de las que siguen sin salir del álbum o la playlist que suena (la cola se queda)."""
+        if i in self._queue():
             self._load(i)
 
     @Slot(int)

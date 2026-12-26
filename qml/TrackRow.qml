@@ -78,7 +78,8 @@ Item {
             }
         }
 
-        CoverArt {
+        // Cuadrada, o un vinilo o un CD pequeños (Configuración → Apariencia); el de la que suena gira
+        DiscCover {
             visible: row.showCover
             Layout.preferredWidth: 42
             Layout.preferredHeight: 42
@@ -86,6 +87,8 @@ Item {
             radius: 4
             glyphSize: 16
             decodeSize: 84
+            arm: false
+            playing: row.current && player.playing
         }
 
         ColumnLayout {

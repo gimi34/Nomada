@@ -90,6 +90,11 @@ Menu {
             onObjectRemoved: (index, object) => addMenu.removeItem(object)
         }
     }
+    Entry {
+        text: "Información"
+        enabled: root.path !== ""
+        onTriggered: root.appWindow.openTrackInfo(root.path)
+    }
     MenuSeparator {
         visible: root.target !== null && (root.target.movable || root.target.removable)
         height: visible ? implicitHeight : 0

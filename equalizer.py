@@ -1,4 +1,4 @@
-"""Ecualizador gráfico de 24 bandas.
+"""Ecualizador gráfico de 24 bandas (y el filtro de audio que comparte con el paramétrico, `parametric.py`).
 
 - `EqualizerFilter`: el filtro de audio (FIR de fase mínima aplicado por FFT, overlap-add).
   `configure()` se llama desde la interfaz y `process()` desde el hilo de audio.
@@ -11,6 +11,7 @@ import threading
 import numpy as np
 from PySide6.QtCore import QObject, QTimer, Property, Signal, Slot
 
+import parametric
 from profiles import profile_settings
 
 # 24 bandas de 20 Hz a 20 kHz, separadas por igual en escala logarítmica, con 1 kHz exacto
@@ -55,16 +56,25 @@ def preset_gains(name: str) -> tuple[float, ...]:
     return tuple(_snap(g) for g in curve)
 
 
-def design_kernel(gains, preamp: float, rate: int) -> np.ndarray:
-    """Respuesta al impulso (fase mínima) que sigue la curva de las bandas.
-
-    La curva se interpola en dB sobre la escala logarítmica de frecuencia y es plana
-    fuera de la primera y la última banda. Fase mínima: sin retardo añadido.
-    """
-    length = 8192 if rate <= 50000 else 16384  # suficiente para separar las bandas graves
-    n = 4 * length
-    freqs = np.fft.rfftfreq(n, 1 / rate)
+def _curve_db(freqs: np.ndarray, gains, preamp: float, bands, rate: int) -> np.ndarray:
+    """La curva (dB) de las 24 bandas, interpolada sobre la escala logarítmica de frecuencia y plana fuera
+    de la primera y la última, más la de los filtros paramétricos."""
     db = np.interp(np.log2(np.maximum(freqs, 1.0)), np.log2(FREQUENCIES), gains) + preamp
+    return db + parametric.response_db(freqs, bands, rate) if bands else db
+
+
+def design_kernel(gains, preamp: float, rate: int, bands=()) -> np.ndarray:
+    """Respuesta al impulso (fase mínima) que sigue la curva de las bandas y de los filtros paramétricos.
+
+    Fase mínima: sin retardo añadido, y la misma fase que tendrían los filtros paramétricos por separado.
+    """
+    high = rate > 50000
+    length = 16384 if high else 8192  # suficiente para separar las bandas graves
+    # Un filtro estrecho en graves resuena más: hasta ×4 (Q 10 a 30 Hz: ~0,2 dB de error en su pico)
+    while length < (65536 if high else 32768) and length < 12 * parametric.ring_s(bands) * rate:
+        length *= 2
+    n = 4 * length
+    db = _curve_db(np.fft.rfftfreq(n, 1 / rate), gains, preamp, bands, rate)
     # Cepstro real -> espectro de fase mínima con la misma magnitud
     cepstrum = np.fft.irfft(db * (math.log(10) / 20), n)
     cepstrum[1:n // 2] *= 2
@@ -85,6 +95,7 @@ class EqualizerFilter:
     def __init__(self):
         self._lock = threading.Lock()
         self._params = (False, 0.0, (0.0,) * len(FREQUENCIES))
+        self._parametric = (False, 0.0, [])
         self._rate = 48000
         self._kernel = (0, None)  # (versión, respuesta o None = paso directo)
         # Estado del hilo de audio
@@ -98,16 +109,39 @@ class EqualizerFilter:
             self._params = (bool(enabled), float(preamp), tuple(gains))
             self._rebuild()
 
+    def set_parametric(self, enabled: bool, preamp: float, bands) -> None:
+        params = (bool(enabled), float(preamp), parametric.active(bands))
+        with self._lock:
+            if params != self._parametric:
+                self._parametric = params
+                self._rebuild()
+
+    def curve_db(self, freqs: np.ndarray) -> np.ndarray:
+        """Lo que hace el filtro (dB) en esas frecuencias."""
+        return _curve_db(freqs, *self._active(), self._rate)
+
+    @property
+    def rate(self) -> int:
+        return self._rate
+
     def set_rate(self, rate: int) -> None:
         with self._lock:
             if rate != self._rate:
                 self._rate = rate
                 self._rebuild()
 
-    def _rebuild(self):
+    def _active(self) -> tuple:
+        """(24 bandas, preamplificación, filtros paramétricos) de los ecualizadores activados."""
         enabled, preamp, gains = self._params
-        flat = preamp == 0 and not any(gains)
-        kernel = None if not enabled or flat else design_kernel(gains, preamp, self._rate)
+        if not enabled:
+            preamp, gains = 0.0, (0.0,) * len(FREQUENCIES)
+        extra, extra_preamp, bands = self._parametric
+        return (gains, preamp + extra_preamp, bands) if extra else (gains, preamp, [])
+
+    def _rebuild(self):
+        gains, preamp, bands = self._active()
+        flat = preamp == 0 and not any(gains) and not bands
+        kernel = None if flat else design_kernel(gains, preamp, self._rate, bands)
         self._kernel = (self._kernel[0] + 1, kernel)
 
     # --------------------------------------------------------- hilo de audio
@@ -132,8 +166,7 @@ class EqualizerFilter:
 
     def process(self, x: np.ndarray) -> np.ndarray:
         """Filtra un bloque (frames × canales, float32). Puede devolver `x` sin copiar."""
-        with self._lock:
-            current = self._kernel
+        current = self._kernel  # sin el cerrojo: se cambia de una vez, y diseñar otro tarda decenas de ms
         old = self._used
         if current[1] is None and old[1] is None and self._tail is None:
             return x

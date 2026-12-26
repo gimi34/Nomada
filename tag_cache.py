@@ -17,6 +17,11 @@ VERSION = 3  # súbelo si cambia lo que read_track extrae: invalida toda la cach
 _FIELDS = [f.name for f in dataclasses.fields(Track)][1:]  # todos menos la ruta
 
 
+def is_complete(entry: list) -> bool:
+    """Un análisis de volumen con sonoridad y True Peak (los anteriores solo guardaban la ganancia)."""
+    return len(entry) >= 5
+
+
 class TagCache:
     def __init__(self, folder: str | None = None):
         if folder is None:
@@ -25,7 +30,9 @@ class TagCache:
         self._old: dict[str, list] = {}
         self._new: dict[str, list] = {}  # las leídas en esta sesión y las de `retain`: las borradas se van solas
         self._old_gains: dict[str, list] = {}
-        self._gains: dict[str, list] = {}  # ruta -> [fecha, tamaño, ganancia dB o None si no se pudo]
+        # ruta -> [fecha, tamaño, ganancia dB, LUFS, True Peak dBTP]; todo None si no se pudo analizar.
+        # Las de versiones anteriores solo traen [fecha, tamaño, ganancia]: valen hasta volver a analizarlas
+        self._gains: dict[str, list] = {}
         try:
             with open(self._file, encoding="utf-8") as f:
                 data = json.load(f)
@@ -82,8 +89,14 @@ class TagCache:
         entry = self._gains.get(path)
         return entry[2] if entry else None
 
-    def set_gain(self, path: str, mtime_ns: int, size: int, gain: float | None):
-        self._gains[path] = [mtime_ns, size, gain]
+    def loudness(self, path: str) -> tuple[float | None, float | None]:
+        """(LUFS, True Peak dBTP) analizados; None los que no se conocen."""
+        entry = self._gains.get(path)
+        return (entry[3], entry[4]) if entry and is_complete(entry) else (None, None)
+
+    def set_gain(self, path: str, mtime_ns: int, size: int, gain: float | None,
+                 lufs: float | None = None, true_peak: float | None = None):
+        self._gains[path] = [mtime_ns, size, gain, lufs, true_peak]
         self._dirty = True
 
     def save(self):

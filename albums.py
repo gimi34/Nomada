@@ -221,5 +221,5 @@ class AlbumModel(QAbstractListModel):
             else:
                 number = 0 if key == UNSORTED_KEY else t.track_no
             result.append({"index": i, "title": t.title, "artist": t.artist, "path": t.path,
-                           "duration": t.duration, "trackNo": number})
+                           "duration": t.duration, "trackNo": number, "discNo": t.disc_no})
         return result

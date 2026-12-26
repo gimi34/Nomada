@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Solo la ventana mientras arranca Compose: oscura, como la app -->
+    <style name="Theme.Nomada" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@color/nomada_window</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">@android:color/transparent</item>
+    </style>
+    <color name="nomada_window">#FF0E0E10</color>
+</resources>
